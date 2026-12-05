@@ -11,6 +11,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
+import org.bukkit.Material;
+import org.bukkit.Tag;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -28,7 +30,7 @@ import org.bukkit.plugin.Plugin;
 
 /**
  * 背包窗口：打开时记下来源（玩家背包格或配饰背部槽）和背包身份，窗口开着时锁住来源格，
- * 关窗、死亡或插件停用时把窗口内容写回同一个背包。
+ * 关窗、死亡或插件停用时把窗口内容写回同一个背包。背包、潜影盒和 NBT 过大的书不能放进背包。
  * 内容存在物品上，所以来源背包一旦在窗口打开期间被移走就会刷物或丢物，来源格必须锁住。
  */
 public final class BackpackGui implements Listener {
@@ -44,6 +46,10 @@ public final class BackpackGui implements Listener {
     }
 
     private record Session(Target target, String bagId, Inventory inventory) {
+    }
+
+    /** 写回结果：写回后的背包（来源不在时为 null）与没能存进去、要还给玩家的物品。 */
+    private record Outcome(ItemStack updated, List<ItemStack> returned) {
     }
 
     private final Plugin plugin;
@@ -135,10 +141,30 @@ public final class BackpackGui implements Listener {
             e.setCancelled(true);
             return;
         }
-        if (movesBagIntoTop(e, p, top)) {
+        String refusal = refusal(movedIntoTop(e, p, top));
+        if (refusal != null) {
             e.setCancelled(true);
-            p.sendMessage(Component.text("背包不能放进背包", NamedTextColor.RED));
+            p.sendMessage(Component.text(refusal, NamedTextColor.RED));
         }
+    }
+
+    /** 不能放进背包的物品给出原因，可以放返回 null：背包、潜影盒、NBT 过大的书。 */
+    String refusal(ItemStack item) {
+        if (item == null || item.getType().isAir()) {
+            return null;
+        }
+        if (BagStore.tier(item) > 0) {
+            return "背包不能放进背包";
+        }
+        if (Tag.SHULKER_BOXES.isTagged(item.getType())) {
+            return "潜影盒不能放进背包";
+        }
+        Material type = item.getType();
+        if ((type == Material.WRITTEN_BOOK || type == Material.WRITABLE_BOOK)
+                && item.serializeAsBytes().length > plugin.getConfig().getInt("max-book-bytes", 8192)) {
+            return "这本书内容太多，不能放进背包";
+        }
+        return null;
     }
 
     /** 点击、数字键、丢弃或副手交换会动到正在打开的那个背包所在的格子。 */
@@ -156,32 +182,35 @@ public final class BackpackGui implements Listener {
         return e.getClick() == ClickType.NUMBER_KEY && e.getHotbarButton() == src;
     }
 
-    private static boolean movesBagIntoTop(InventoryClickEvent e, Player p, Inventory top) {
+    /** 这次点击会放进背包窗口的物品（光标、Shift 移入、数字键、副手键），不放入返回 null。 */
+    private static ItemStack movedIntoTop(InventoryClickEvent e, Player p, Inventory top) {
         boolean clickedTop = e.getRawSlot() >= 0 && e.getRawSlot() < top.getSize();
         if (!clickedTop) {
-            return e.getAction() == InventoryAction.MOVE_TO_OTHER_INVENTORY && BagStore.tier(e.getCurrentItem()) > 0;
-        }
-        if (BagStore.tier(e.getCursor()) > 0) {
-            return true;
+            return e.getAction() == InventoryAction.MOVE_TO_OTHER_INVENTORY ? e.getCurrentItem() : null;
         }
         if (e.getClick() == ClickType.NUMBER_KEY) {
-            return BagStore.tier(p.getInventory().getItem(e.getHotbarButton())) > 0;
+            return p.getInventory().getItem(e.getHotbarButton());
         }
         if (e.getClick() == ClickType.SWAP_OFFHAND) {
-            return BagStore.tier(p.getInventory().getItemInOffHand()) > 0;
+            return p.getInventory().getItemInOffHand();
         }
-        return false;
+        return e.getCursor();
     }
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onDrag(InventoryDragEvent e) {
         Inventory top = e.getView().getTopInventory();
-        if (!(top.getHolder() instanceof BackpackHolder) || BagStore.tier(e.getOldCursor()) == 0) {
+        if (!(top.getHolder() instanceof BackpackHolder)) {
+            return;
+        }
+        String refusal = refusal(e.getOldCursor());
+        if (refusal == null) {
             return;
         }
         for (int raw : e.getRawSlots()) {
             if (raw < top.getSize()) {
                 e.setCancelled(true);
+                e.getWhoClicked().sendMessage(Component.text(refusal, NamedTextColor.RED));
                 return;
             }
         }
@@ -197,7 +226,7 @@ public final class BackpackGui implements Listener {
             return;
         }
         sessions.remove(p.getUniqueId());
-        persist(p, session);
+        giveBack(p, persist(p, session).returned());
     }
 
     /**
@@ -211,7 +240,13 @@ public final class BackpackGui implements Listener {
         if (session == null) {
             return;
         }
-        ItemStack updated = persist(p, session);
+        Outcome outcome = persist(p, session);
+        if (e.getKeepInventory()) {
+            giveBack(p, outcome.returned());
+        } else {
+            e.getDrops().addAll(outcome.returned());
+        }
+        ItemStack updated = outcome.updated();
         if (updated == null) {
             return;
         }
@@ -231,17 +266,27 @@ public final class BackpackGui implements Listener {
             if (p == null) {
                 continue;
             }
-            persist(p, entry.getValue());
+            giveBack(p, persist(p, entry.getValue()).returned());
             p.closeInventory();
         }
     }
 
-    /** 把窗口内容写回打开时的那个背包；返回写回后的背包，找不到来源时退回物品并返回 null。 */
-    private ItemStack persist(Player p, Session session) {
+    /**
+     * 把窗口内容写回打开时的那个背包。不允许放入的物品（含规则收紧前已存进去的潜影盒、大书）不写回，交给调用方还给玩家；
+     * 来源背包不在原位或内容无法保存时，整窗内容都交还。
+     */
+    private Outcome persist(Player p, Session session) {
         Inventory inv = session.inventory();
         List<ItemStack> contents = new ArrayList<>();
+        List<ItemStack> returned = new ArrayList<>();
         for (int i = 0; i < inv.getSize(); i++) {
-            contents.add(inv.getItem(i));
+            ItemStack item = inv.getItem(i);
+            if (refusal(item) != null) {
+                returned.add(item);
+                contents.add(null);
+            } else {
+                contents.add(item);
+            }
         }
         inv.clear();
 
@@ -249,8 +294,8 @@ public final class BackpackGui implements Listener {
         if (bag == null || !session.bagId().equals(BagStore.bagId(bag))) {
             plugin.getLogger().warning("背包窗口关闭时来源背包已不在原位：" + p.getName() + " " + session.bagId()
                     + "，内容退回玩家");
-            giveBack(p, contents);
-            return null;
+            returned.addAll(contents);
+            return new Outcome(null, returned);
         }
         ItemStack updated;
         try {
@@ -258,14 +303,14 @@ public final class BackpackGui implements Listener {
         } catch (BagStore.BagDataException e) {
             plugin.getLogger().log(Level.WARNING, "背包内容无法保存，内容退回玩家：" + p.getName() + " " + session.bagId(), e);
             updated = BagStore.store(bag, List.of());
-            giveBack(p, contents);
+            returned.addAll(contents);
         }
         Tier tier = BagStore.tierOf(updated);
         if (tier != null) {
             LoreBuilder.apply(updated, tier);
         }
         write(p, session.target(), updated);
-        return updated;
+        return new Outcome(updated, returned);
     }
 
     private static void giveBack(Player p, List<ItemStack> items) {

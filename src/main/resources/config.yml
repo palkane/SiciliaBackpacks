@@ -1,6 +1,9 @@
 # Worlds where backpacks can be used (Main overworld survival). Empty = all.
 allowed-worlds:
   - world
+# Written/writable books whose serialized item data exceeds this many bytes cannot go into a backpack.
+# Shulker boxes and other backpacks are always refused.
+max-book-bytes: 8192
 # Milliseconds window for double-tap F detection.
 double-tap-ms: 350
 # Refuse opening and moving into expedition GUIs while in a WasteCity raid/tutorial.
