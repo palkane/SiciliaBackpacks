@@ -10,6 +10,7 @@ import java.util.logging.Level;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.Tag;
@@ -82,9 +83,7 @@ public final class BackpackGui implements Listener {
         bag = BagStore.bindId(bag);
         write(p, target, bag);
 
-        Component title = Component.text("[背包] " + tier.name, NamedTextColor.GOLD)
-                .decoration(TextDecoration.ITALIC, false);
-        Inventory inv = Bukkit.createInventory(new BackpackHolder(), tier.rows * 9, title);
+        Inventory inv = Bukkit.createInventory(new BackpackHolder(), tier.rows * 9, title(tier, BackpackColors.read(bag)));
         for (int i = 0; i < contents.size(); i++) {
             if (contents.get(i) != null) {
                 inv.setItem(i, contents.get(i));
@@ -98,6 +97,37 @@ public final class BackpackGui implements Listener {
         }
         sessions.put(p.getUniqueId(), new Session(target, BagStore.bagId(bag), inv));
         return true;
+    }
+
+    /** Each background layer (tools/backpack_gui.py) is 176 wide and advances 177 = width + 1. */
+    static final int LAYER_ADVANCE = 177;
+
+    /**
+     * 窗口标题：先画 CraftEngine 字体图做整窗底图（五层，主体/翻盖/织带三层按背包染色着色），再写档名。
+     * 标题从 (8, 6) 开始，先左移 8 对齐窗口左边；最后一层画完后退回到 x = 8 写字。字色按翻盖明暗取深或浅。
+     * 没有 CraftEngine 或配置关闭贴图时只写档名。
+     */
+    Component title(Tier tier, int[] colors) {
+        if (!plugin.getConfig().getBoolean("textured-window", true)
+                || !Bukkit.getPluginManager().isPluginEnabled("CraftEngine")) {
+            return Component.text("[背包] " + tier.name, NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false);
+        }
+        String image = "<image:siciliaitems:backpack_gui_r" + tier.rows + "_";
+        String back = "<shift:-" + LAYER_ADVANCE + ">";
+        String mm = "<!italic><white><shift:-8>" + image + "base>"
+                + back + "<color:" + BackpackColors.hex(colors[0]) + ">" + image + "body>"
+                + back + "<color:" + BackpackColors.hex(colors[1]) + ">" + image + "flap>"
+                + back + "<color:" + BackpackColors.hex(colors[2]) + ">" + image + "web>"
+                + back + "<white>" + image + "detail>"
+                + "<shift:-" + (LAYER_ADVANCE - 8) + "><color:" + textColor(colors[1]) + ">" + tier.name;
+        return MiniMessage.miniMessage().deserialize(mm);
+    }
+
+    /** 翻盖灰度图主色约 232/255，按着色后的亮度选深字或浅字。 */
+    static String textColor(int flap) {
+        double k = 232 / 255.0;
+        double luma = (0.299 * ((flap >> 16) & 0xFF) + 0.587 * ((flap >> 8) & 0xFF) + 0.114 * (flap & 0xFF)) * k;
+        return luma > 150 ? "#2B1A10" : "#F6EAD0";
     }
 
     /** 打开配饰栏背部槽里的背包。 */

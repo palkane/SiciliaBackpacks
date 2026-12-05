@@ -13,3 +13,6 @@ raid-guard: true
 # Position and size come from the backpack models' display.head in the CraftEngine siciliaitems pack.
 back-display:
   enabled: true
+# Draw the backpack window with the CraftEngine background images under the title (siciliaitems:backpack_gui_*,
+# tools/backpack_gui.py), tinted with the bag's dye colours. Off, or without CraftEngine: a plain "[背包] name" title.
+textured-window: true
