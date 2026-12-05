@@ -126,12 +126,8 @@ public final class BackpackCommand implements CommandExecutor {
                 sender.sendMessage(Component.text("无权限", NamedTextColor.RED));
                 return true;
             }
-            if (!(sender instanceof Player p)) {
-                sender.sendMessage(Component.text("仅玩家可用", NamedTextColor.RED));
-                return true;
-            }
-            plugin.backDisplay().redraw(p);
-            sender.sendMessage(Component.text("已刷新背部背包显示", NamedTextColor.GREEN));
+            plugin.backDisplay().redrawAll();
+            sender.sendMessage(Component.text("已重读配置并刷新所有背部背包显示", NamedTextColor.GREEN));
             return true;
         }
 

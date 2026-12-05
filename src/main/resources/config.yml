@@ -12,9 +12,10 @@ raid-guard: true
 # (only when the player has no HMCCosmetics backpack cosmetic of their own).
 back-display:
   enabled: true
-  # Translation is relative to the player's back, in blocks: y up, z negative = behind.
-  y: 1.15
-  z: -0.45
-  # Extra rotation of the model around the vertical axis, in degrees.
-  yaw: 0.0
+  # Translation in blocks from the player's passenger attachment point (about the top of the head):
+  # y negative = down, z negative = behind.
+  y: -0.7
+  z: -0.36
+  # Extra rotation of the model around the vertical axis, in degrees (180 = pocket faces backwards).
+  yaw: 180.0
   scale: 1.0

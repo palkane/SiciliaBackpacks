@@ -39,9 +39,9 @@ final class BackDisplay {
     void reload() {
         enabled = plugin.getConfig().getBoolean("back-display.enabled", true);
         scale = (float) plugin.getConfig().getDouble("back-display.scale", 1.0);
-        yOffset = (float) plugin.getConfig().getDouble("back-display.y", 1.15);
-        zOffset = (float) plugin.getConfig().getDouble("back-display.z", -0.45);
-        yaw = (float) plugin.getConfig().getDouble("back-display.yaw", 0.0);
+        yOffset = (float) plugin.getConfig().getDouble("back-display.y", -0.7);
+        zOffset = (float) plugin.getConfig().getDouble("back-display.z", -0.36);
+        yaw = (float) plugin.getConfig().getDouble("back-display.yaw", 180.0);
     }
 
     /** 每 5 tick 核对一次背栏内容与装饰品状态。 */
@@ -73,10 +73,11 @@ final class BackDisplay {
         update(player);
     }
 
-    /** 按当前配置重建（也用于调整位置后用 /backpack display 生效）。 */
-    void redraw(Player player) {
+    /** 从磁盘重读配置并重建所有在线玩家的显示（调整位置后用 /backpack display 生效）。 */
+    void redrawAll() {
+        plugin.reloadConfig();
         reload();
-        refresh(player);
+        for (Player player : Bukkit.getOnlinePlayers()) refresh(player);
     }
 
     void forget(Player player) {
