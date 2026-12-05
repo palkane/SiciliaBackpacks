@@ -2,15 +2,10 @@ package dev.sicilia.backpacks;
 
 import java.util.List;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
-import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
-public final class BackpacksPlugin extends JavaPlugin implements Listener {
+public final class BackpacksPlugin extends JavaPlugin {
     /** 配饰栏背部槽的 id。 */
     public static final String ACCESSORY_SLOT = "back";
 
@@ -46,7 +41,6 @@ public final class BackpacksPlugin extends JavaPlugin implements Listener {
         getServer().getPluginManager().registerEvents(dyeMenu, this);
 
         backDisplay = new BackDisplay(this);
-        getServer().getPluginManager().registerEvents(this, this);
 
         var cmd = getCommand("backpack");
         if (cmd != null) {
@@ -78,16 +72,6 @@ public final class BackpacksPlugin extends JavaPlugin implements Listener {
 
     public List<String> allowedWorlds() {
         return getConfig().getStringList("allowed-worlds");
-    }
-
-    @EventHandler
-    public void onJoin(PlayerJoinEvent event) {
-        backDisplay.refresh(event.getPlayer());
-    }
-
-    @EventHandler
-    public void onQuit(PlayerQuitEvent event) {
-        backDisplay.forget(event.getPlayer());
     }
 
     /** 背栏里的背包（供命令与测试）。 */

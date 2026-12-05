@@ -8,14 +8,8 @@ max-book-bytes: 8192
 double-tap-ms: 350
 # Refuse opening and moving into expedition GUIs while in a WasteCity raid/tutorial.
 raid-guard: true
-# Backpack shown on the back while it sits in the accessories back slot
-# (only when the player has no HMCCosmetics backpack cosmetic of their own).
+# Backpack shown on the back while it sits in the accessories back slot, as an HMCCosmetics back cosmetic
+# (temporary: not saved, not listed in the wardrobe). A player's own back cosmetic and WasteCity raid backpacks win.
+# Position and size come from the backpack models' display.head in the CraftEngine siciliaitems pack.
 back-display:
   enabled: true
-  # Translation in blocks from the player's passenger attachment point (about the top of the head):
-  # y negative = down, z negative = behind.
-  y: -0.7
-  z: -0.36
-  # Extra rotation of the model around the vertical axis, in degrees (180 = pocket faces backwards).
-  yaw: 180.0
-  scale: 1.0

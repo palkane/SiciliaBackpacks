@@ -121,17 +121,7 @@ public final class BackpackCommand implements CommandExecutor {
             return true;
         }
 
-        if (args.length >= 1 && args[0].equalsIgnoreCase("display")) {
-            if (!sender.hasPermission("siciliabackpacks.admin")) {
-                sender.sendMessage(Component.text("无权限", NamedTextColor.RED));
-                return true;
-            }
-            plugin.backDisplay().redrawAll();
-            sender.sendMessage(Component.text("已重读配置并刷新所有背部背包显示", NamedTextColor.GREEN));
-            return true;
-        }
-
-        sender.sendMessage(Component.text("用法: /backpack give <1-6> [玩家] | open | dye | display", NamedTextColor.YELLOW));
+        sender.sendMessage(Component.text("用法: /backpack give <1-6> [玩家] | open | dye", NamedTextColor.YELLOW));
         return true;
     }
 

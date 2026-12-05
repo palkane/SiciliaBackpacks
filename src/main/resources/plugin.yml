@@ -7,7 +7,7 @@ softdepend: [SiciliaAccessories, HMCCosmetics, CraftEngine, SiciliaWasteCity]
 commands:
   backpack:
     description: Travel backpack management
-    usage: /backpack give <tier> [player] | open | dye | display
+    usage: /backpack give <tier> [player] | open | dye
 permissions:
   siciliabackpacks.admin:
     default: op
