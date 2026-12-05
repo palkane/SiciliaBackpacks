@@ -55,13 +55,13 @@ final class BackDisplay {
         }
     }
 
-    /** 每 tick 让模型跟随玩家朝向（乘客的位置由客户端跟随玩家）。 */
+    /** 每 tick 让模型跟随玩家身体朝向（不是视角，否则转头时背包跟着转；乘客的位置由客户端跟随玩家）。 */
     private void follow() {
         for (Map.Entry<UUID, ItemDisplay> entry : shown.entrySet()) {
             Player player = Bukkit.getPlayer(entry.getKey());
             ItemDisplay display = entry.getValue();
             if (player == null || !display.isValid()) continue;
-            display.setRotation(player.getYaw(), 0f);
+            display.setRotation(player.getBodyYaw(), 0f);
             if (display.getVehicle() != player) player.addPassenger(display);
         }
     }
@@ -127,7 +127,7 @@ final class BackDisplay {
                     new Vector3f(scale, scale, scale),
                     new AxisAngle4f((float) Math.toRadians(yaw), 0f, 1f, 0f)));
         }
-        display.setRotation(player.getYaw(), 0f);
+        display.setRotation(player.getBodyYaw(), 0f);
         if (display.getVehicle() != player) {
             player.addPassenger(display);
         }
