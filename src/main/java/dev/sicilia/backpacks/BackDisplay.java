@@ -13,7 +13,7 @@ import org.joml.AxisAngle4f;
 import org.joml.Vector3f;
 
 /**
- * 背包放在配饰栏背部槽且没有废城背包占用时，把背包实物（含档位与染色）作为 ItemDisplay 挂在玩家背上。
+ * 背包放在配饰栏背部槽时，把背包外观（档位与染色，不含内容）作为 ItemDisplay 挂在玩家背上。
  * 装饰品（HMCCosmetics 背部槽）优先：玩家选了背部装饰时隐藏背包模型，卸下后自动恢复。
  */
 final class BackDisplay {
@@ -115,8 +115,7 @@ final class BackDisplay {
             });
             shown.put(player.getUniqueId(), display);
         }
-        ItemStack model = bag.clone();
-        model.setAmount(1);
+        ItemStack model = BagStore.displayCopy(bag);
         if (fresh || !model.isSimilar(display.getItemStack())) {
             display.setItemStack(model);
         }

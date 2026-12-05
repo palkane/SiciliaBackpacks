@@ -296,7 +296,8 @@ public final class DyeMenu implements Listener {
         });
     }
 
-    @EventHandler(priority = EventPriority.HIGH)
+    /** LOW：先于配饰栏的潜行右键快捷装备认领这个手势，配饰栏看到 useItemInHand=DENY 就不再处理。 */
+    @EventHandler(priority = EventPriority.LOW)
     public void onInteract(PlayerInteractEvent e) {
         if (e.getHand() != EquipmentSlot.HAND || !e.getPlayer().isSneaking()) {
             return;

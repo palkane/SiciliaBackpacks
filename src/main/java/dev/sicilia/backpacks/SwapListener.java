@@ -28,14 +28,17 @@ public final class SwapListener implements Listener {
         this.windowMs = ms;
     }
 
+    /** 副手在玩家背包里的格号。 */
+    static final int OFF_HAND_SLOT = 40;
+
     @EventHandler(priority = EventPriority.HIGH)
     public void onSwap(PlayerSwapHandItemsEvent e) {
         Player p = e.getPlayer();
-        ItemStack main = e.getMainHandItem();
-        boolean inHand = main != null && BagStore.tier(main) > 0;
-        boolean equipped = !inHand && AccessoryBridge.available()
+        // 事件里的 getMainHandItem() 是“将要换到主手”的物品（即当前副手），这里要看两只手当前实际拿着什么
+        int handSlot = handSlot(p);
+        boolean equipped = handSlot < 0 && AccessoryBridge.available()
                 && BagStore.tier(AccessoryBridge.equipped(p)) > 0;
-        if (!inHand && !equipped) {
+        if (handSlot < 0 && !equipped) {
             lastSwap.remove(p.getUniqueId());
             return;
         }
@@ -45,16 +48,26 @@ public final class SwapListener implements Listener {
             return;
         }
         lastSwap.remove(p.getUniqueId());
+        e.setCancelled(true);
         if (!guarded(p)) {
-            e.setCancelled(true);
             return;
         }
-        boolean opened = inHand
-                ? bang().gui().open(p, p.getInventory().getHeldItemSlot())
-                : bang().gui().openAccessory(p);
-        if (opened) {
-            e.setCancelled(true);
+        // 第一次按 F 已把背包换到另一只手，第二次按下时就打开它现在所在的那只手
+        if (handSlot >= 0) {
+            bang().gui().open(p, handSlot);
+        } else {
+            bang().gui().openAccessory(p);
         }
+    }
+
+    private static int handSlot(Player p) {
+        if (BagStore.tier(p.getInventory().getItemInMainHand()) > 0) {
+            return p.getInventory().getHeldItemSlot();
+        }
+        if (BagStore.tier(p.getInventory().getItemInOffHand()) > 0) {
+            return OFF_HAND_SLOT;
+        }
+        return -1;
     }
 
     private BackpacksPlugin bang() {

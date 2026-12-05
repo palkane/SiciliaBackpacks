@@ -4,6 +4,7 @@ import de.tr7zw.nbtapi.NBT;
 import de.tr7zw.nbtapi.iface.ReadWriteItemNBT;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -17,7 +18,13 @@ public final class BagStore {
     public static final String T_TIER = "sicilia_backpack_tier";
     public static final String T_ID = "sicilia_backpack_id";
     public static final String T_ITEMS = "sicilia_backpack_items";
-    public static final String T_FRESH = "sicilia_backpack_fresh";
+
+    /** 背包内容读写失败；调用方必须拒绝打开或退回物品，不能当成空包继续。 */
+    public static final class BagDataException extends RuntimeException {
+        BagDataException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
 
     private BagStore() {
     }
@@ -56,7 +63,6 @@ public final class BagStore {
         return out;
     }
 
-    /** Full deepcopy via Bukkit object streams so nested item NBT survives. */
     private static ItemStack[] read(byte[] data) {
         if (data == null || data.length == 0) {
             return new ItemStack[0];
@@ -65,25 +71,22 @@ public final class BagStore {
             int n = in.readInt();
             ItemStack[] out = new ItemStack[n];
             for (int i = 0; i < n; i++) {
-                boolean set = in.readBoolean();
-                if (set) {
-                    int len = in.readInt();
-                    byte[] buf = new byte[len];
-                    int read = 0;
-                    while (read < len) read += in.read(buf, read, len - read);
+                if (in.readBoolean()) {
+                    byte[] buf = new byte[in.readInt()];
+                    in.readFully(buf);
                     out[i] = ItemStack.deserializeBytes(buf);
                 }
             }
             return out;
-        } catch (Exception e) {
-            return new ItemStack[0];
+        } catch (IOException | RuntimeException e) {
+            throw new BagDataException("背包内容无法读取", e);
         }
     }
 
-    private static byte[] write(ItemStack[] items) {
+    private static byte[] write(List<ItemStack> items) {
         try (ByteArrayOutputStream bos = new ByteArrayOutputStream();
              BukkitObjectOutputStream out = new BukkitObjectOutputStream(bos)) {
-            out.writeInt(items.length);
+            out.writeInt(items.size());
             for (ItemStack item : items) {
                 if (item == null || item.getType().isAir()) {
                     out.writeBoolean(false);
@@ -96,19 +99,30 @@ public final class BagStore {
             }
             out.flush();
             return bos.toByteArray();
-        } catch (Exception e) {
-            return new byte[0];
+        } catch (IOException | RuntimeException e) {
+            throw new BagDataException("背包内容无法保存", e);
         }
     }
 
+    /** 按容量展开的内容；数据损坏时抛 {@link BagDataException}。 */
     public static List<ItemStack> contents(ItemStack bag, int capacity) {
-        byte[] data = rawContents(bag);
-        ItemStack[] items = read(data);
+        ItemStack[] items = read(rawContents(bag));
         List<ItemStack> out = new ArrayList<>();
         for (int i = 0; i < capacity; i++) {
             out.add(i < items.length && items[i] != null ? items[i] : null);
         }
         return out;
+    }
+
+    /** 已存物品的格数上界（最后一个非空格 + 1）；数据损坏时抛 {@link BagDataException}。 */
+    public static int usedLength(ItemStack bag) {
+        ItemStack[] items = read(rawContents(bag));
+        for (int i = items.length - 1; i >= 0; i--) {
+            if (items[i] != null && !items[i].getType().isAir()) {
+                return i + 1;
+            }
+        }
+        return 0;
     }
 
     private static byte[] rawContents(ItemStack bag) {
@@ -119,12 +133,13 @@ public final class BagStore {
         return data == null ? new byte[0] : data;
     }
 
-    /** Writes contents back; returns the updated item (original untouched when unchanged). */
+    /** 写回内容并返回新物品；序列化失败时抛 {@link BagDataException}，原物品不变。 */
     public static ItemStack store(ItemStack bag, List<ItemStack> contents) {
-        byte[] data = write(contents.toArray(new ItemStack[0]));
+        boolean empty = contents.stream().allMatch(i -> i == null || i.getType().isAir());
+        byte[] data = empty ? null : write(contents);
         ItemStack out = bag.clone();
         NBT.modify(out, (Consumer<ReadWriteItemNBT>) n -> {
-            if (data.length == 0) {
+            if (data == null) {
                 n.removeKey(T_ITEMS);
             } else {
                 n.setByteArray(T_ITEMS, data);
@@ -133,11 +148,35 @@ public final class BagStore {
         return out;
     }
 
-    public static boolean freshFlag(ItemStack item) {
-        if (item == null || item.getType().isAir()) {
-            return false;
-        }
-        Boolean v = NBT.get(item, n -> n.hasTag(T_FRESH) && n.getInteger(T_FRESH) == 1);
-        return v != null && v;
+    /** 把旧背包的身份、内容和染色带到升级后的新背包上。 */
+    public static ItemStack carryOver(ItemStack from, ItemStack to) {
+        byte[] data = rawContents(from);
+        String id = bagId(from);
+        int[] colors = NBT.get(from, n -> n.hasTag(BackpackColors.T_COLORS) ? n.getIntArray(BackpackColors.T_COLORS) : null);
+        ItemStack out = to.clone();
+        NBT.modify(out, (Consumer<ReadWriteItemNBT>) n -> {
+            if (data.length > 0) {
+                n.setByteArray(T_ITEMS, data);
+            }
+            if (!id.isEmpty()) {
+                n.setString(T_ID, id);
+            }
+            if (colors != null) {
+                n.setIntArray(BackpackColors.T_COLORS, colors);
+            }
+        });
+        return out;
+    }
+
+    /** 只用于外观显示的副本：去掉内容与身份，不把整包物品广播给其他客户端。 */
+    public static ItemStack displayCopy(ItemStack bag) {
+        ItemStack out = bag.clone();
+        out.setAmount(1);
+        NBT.modify(out, (Consumer<ReadWriteItemNBT>) n -> {
+            n.removeKey(T_ITEMS);
+            n.removeKey(T_ID);
+        });
+        out.editMeta(meta -> meta.lore(null));
+        return out;
     }
 }

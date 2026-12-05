@@ -139,18 +139,31 @@ public final class BackpackCommand implements CommandExecutor {
         return true;
     }
 
+    /** 与配方产出同一份 CraftEngine 物品定义（含 max_stack_size 1）；CraftEngine 不可用时才手工构建。 */
     public static ItemStack makeBag(Tier tier) {
-        ItemStack item = new ItemStack(Material.CLOCK);
-        ItemMeta meta = item.getItemMeta();
-        meta.displayName(Component.text(tier.name, NamedTextColor.GOLD)
-                .decoration(TextDecoration.ITALIC, false));
-        item.setItemMeta(meta);
-        NBT.modify(item, n -> {
-            n.setInteger(BagStore.T_TIER, tier.rows);
-            n.setInteger(BagStore.T_FRESH, 1);
-        });
+        ItemStack item = Bukkit.getPluginManager().isPluginEnabled("CraftEngine") ? CeItems.build(tier) : null;
+        if (item == null) {
+            item = new ItemStack(Material.CLOCK);
+            ItemMeta meta = item.getItemMeta();
+            meta.displayName(Component.text(tier.name, NamedTextColor.GOLD)
+                    .decoration(TextDecoration.ITALIC, false));
+            meta.setMaxStackSize(1);
+            item.setItemMeta(meta);
+            NBT.modify(item, n -> {
+                n.setInteger(BagStore.T_TIER, tier.rows);
+            });
+        }
         item = BackpackColors.paint(item, tier, BackpackColors.DEFAULT);
         LoreBuilder.apply(item, tier);
         return item;
+    }
+
+    /** 单独成类，没装 CraftEngine 时不加载其 API。 */
+    private static final class CeItems {
+        static ItemStack build(Tier tier) {
+            var definition = net.momirealms.craftengine.bukkit.api.CraftEngineItems
+                    .byId("siciliaitems:backpack_tier" + tier.rows);
+            return definition == null ? null : definition.buildBukkitItem();
+        }
     }
 }

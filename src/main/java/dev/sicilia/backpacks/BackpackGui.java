@@ -1,9 +1,12 @@
 package dev.sicilia.backpacks;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.ListIterator;
 import java.util.Map;
 import java.util.UUID;
+import java.util.logging.Level;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -12,16 +15,22 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.ClickType;
+import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.plugin.Plugin;
 
-/** Opens the backpack inventory window and handles click/close persistence. */
+/**
+ * 背包窗口：打开时记下来源（玩家背包格或配饰背部槽）和背包身份，窗口开着时锁住来源格，
+ * 关窗、死亡或插件停用时把窗口内容写回同一个背包。
+ * 内容存在物品上，所以来源背包一旦在窗口打开期间被移走就会刷物或丢物，来源格必须锁住。
+ */
 public final class BackpackGui implements Listener {
     /** 背包来源：玩家背包格子，或配饰栏某个槽位的子槽。 */
     public record Target(boolean accessory, int index) {
@@ -34,8 +43,11 @@ public final class BackpackGui implements Listener {
         }
     }
 
+    private record Session(Target target, String bagId, Inventory inventory) {
+    }
+
     private final Plugin plugin;
-    private final Map<UUID, Target> openTarget = new HashMap<>();
+    private final Map<UUID, Session> sessions = new HashMap<>();
 
     public BackpackGui(Plugin plugin) {
         this.plugin = plugin;
@@ -51,25 +63,34 @@ public final class BackpackGui implements Listener {
         if (tier == null) {
             return false;
         }
+        List<ItemStack> contents;
+        try {
+            contents = BagStore.contents(bag, tier.capacity());
+        } catch (BagStore.BagDataException e) {
+            plugin.getLogger().log(Level.WARNING, "背包内容损坏，拒绝打开：" + p.getName() + " " + BagStore.bagId(bag), e);
+            p.sendMessage(Component.text("这个背包的数据无法读取，请联系管理员", NamedTextColor.RED));
+            return true;
+        }
         bag = BackpackColors.ensure(bag, tier);
         LoreBuilder.apply(bag, tier);
         bag = BagStore.bindId(bag);
         write(p, target, bag);
 
-        int rows = tier.rows;
         Component title = Component.text("[背包] " + tier.name, NamedTextColor.GOLD)
                 .decoration(TextDecoration.ITALIC, false);
-        Inventory inv = Bukkit.createInventory(new BackpackHolder(), rows * 9, title);
-
-        List<ItemStack> contents = BagStore.contents(bag, tier.capacity());
+        Inventory inv = Bukkit.createInventory(new BackpackHolder(), tier.rows * 9, title);
         for (int i = 0; i < contents.size(); i++) {
             if (contents.get(i) != null) {
                 inv.setItem(i, contents.get(i));
             }
         }
 
-        openTarget.put(p.getUniqueId(), target);
+        // 先开窗再登记：开窗会先关掉上一个窗口，旧会话要在那次关窗里按旧来源写回
         p.openInventory(inv);
+        if (p.getOpenInventory().getTopInventory() != inv) {
+            return true;
+        }
+        sessions.put(p.getUniqueId(), new Session(target, BagStore.bagId(bag), inv));
         return true;
     }
 
@@ -105,38 +126,61 @@ public final class BackpackGui implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onClick(InventoryClickEvent e) {
-        if (!(e.getWhoClicked() instanceof Player p)) {
+        Inventory top = e.getView().getTopInventory();
+        if (!(top.getHolder() instanceof BackpackHolder) || !(e.getWhoClicked() instanceof Player p)) {
             return;
         }
-        boolean isBackpack = e.getInventory().getHolder() instanceof BackpackHolder;
-        boolean isPlayer = e.getClickedInventory() instanceof PlayerInventory;
-
-        if (!isBackpack && !isPlayer) {
+        Session session = sessions.get(p.getUniqueId());
+        if (session != null && touchesSource(e, session.target())) {
+            e.setCancelled(true);
             return;
         }
-        if (!isBackpack) {
-            return;
-        }
-        if (!(e.getView().getTopInventory().getHolder() instanceof BackpackHolder)) {
-            return;
-        }
-        if (isPlayer) {
-            return;
-        }
-        ItemStack clicked = e.getCurrentItem();
-        if (clicked != null && BagStore.tier(clicked) > 0) {
+        if (movesBagIntoTop(e, p, top)) {
             e.setCancelled(true);
             p.sendMessage(Component.text("背包不能放进背包", NamedTextColor.RED));
         }
     }
 
+    /** 点击、数字键、丢弃或副手交换会动到正在打开的那个背包所在的格子。 */
+    private static boolean touchesSource(InventoryClickEvent e, Target target) {
+        if (target.accessory()) {
+            return false;
+        }
+        int src = target.index();
+        if (e.getClickedInventory() instanceof PlayerInventory && e.getSlot() == src) {
+            return true;
+        }
+        if (e.getClick() == ClickType.SWAP_OFFHAND) {
+            return src == SwapListener.OFF_HAND_SLOT;
+        }
+        return e.getClick() == ClickType.NUMBER_KEY && e.getHotbarButton() == src;
+    }
+
+    private static boolean movesBagIntoTop(InventoryClickEvent e, Player p, Inventory top) {
+        boolean clickedTop = e.getRawSlot() >= 0 && e.getRawSlot() < top.getSize();
+        if (!clickedTop) {
+            return e.getAction() == InventoryAction.MOVE_TO_OTHER_INVENTORY && BagStore.tier(e.getCurrentItem()) > 0;
+        }
+        if (BagStore.tier(e.getCursor()) > 0) {
+            return true;
+        }
+        if (e.getClick() == ClickType.NUMBER_KEY) {
+            return BagStore.tier(p.getInventory().getItem(e.getHotbarButton())) > 0;
+        }
+        if (e.getClick() == ClickType.SWAP_OFFHAND) {
+            return BagStore.tier(p.getInventory().getItemInOffHand()) > 0;
+        }
+        return false;
+    }
+
     @EventHandler(priority = EventPriority.HIGH)
     public void onDrag(InventoryDragEvent e) {
-        if (!(e.getView().getTopInventory().getHolder() instanceof BackpackHolder)) {
+        Inventory top = e.getView().getTopInventory();
+        if (!(top.getHolder() instanceof BackpackHolder) || BagStore.tier(e.getOldCursor()) == 0) {
             return;
         }
-        for (ItemStack item : e.getNewItems().values()) {
-            if (item != null && BagStore.tier(item) > 0) {
+        for (int raw : e.getRawSlots()) {
+            if (raw < top.getSize()) {
                 e.setCancelled(true);
                 return;
             }
@@ -145,37 +189,93 @@ public final class BackpackGui implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onClose(InventoryCloseEvent e) {
-        if (!(e.getInventory().getHolder() instanceof BackpackHolder)) {
+        if (!(e.getInventory().getHolder() instanceof BackpackHolder) || !(e.getPlayer() instanceof Player p)) {
             return;
         }
-        if (!(e.getPlayer() instanceof Player p)) {
+        Session session = sessions.get(p.getUniqueId());
+        if (session == null || session.inventory() != e.getInventory()) {
             return;
         }
-        UUID uid = p.getUniqueId();
-        Target target = openTarget.remove(uid);
-        if (target == null) {
+        sessions.remove(p.getUniqueId());
+        persist(p, session);
+    }
+
+    /**
+     * 死亡时掉落列表在关窗（Reason.DEATH）之前就已生成，里面是窗口打开前的旧背包。
+     * 这里先把窗口内容写回来源，再替换掉落里的同一个背包，避免拿出来的物品与旧背包一起掉落。
+     */
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onDeath(PlayerDeathEvent e) {
+        Player p = e.getPlayer();
+        Session session = sessions.remove(p.getUniqueId());
+        if (session == null) {
             return;
         }
-        ItemStack bag = read(p, target);
-        if (bag == null || BagStore.tier(bag) == 0) {
+        ItemStack updated = persist(p, session);
+        if (updated == null) {
             return;
         }
-        Inventory inv = e.getInventory();
-        int cap = inv.getSize();
-        java.util.List<ItemStack> contents = new java.util.ArrayList<>();
-        for (int i = 0; i < cap; i++) {
+        ListIterator<ItemStack> drops = e.getDrops().listIterator();
+        while (drops.hasNext()) {
+            if (session.bagId().equals(BagStore.bagId(drops.next()))) {
+                drops.set(updated);
+            }
+        }
+    }
+
+    /** 插件停用（含关服，关服时插件先于踢人停用）前把所有开着的背包写回并关窗。 */
+    public void closeAll() {
+        for (Map.Entry<UUID, Session> entry : new ArrayList<>(sessions.entrySet())) {
+            Player p = Bukkit.getPlayer(entry.getKey());
+            sessions.remove(entry.getKey());
+            if (p == null) {
+                continue;
+            }
+            persist(p, entry.getValue());
+            p.closeInventory();
+        }
+    }
+
+    /** 把窗口内容写回打开时的那个背包；返回写回后的背包，找不到来源时退回物品并返回 null。 */
+    private ItemStack persist(Player p, Session session) {
+        Inventory inv = session.inventory();
+        List<ItemStack> contents = new ArrayList<>();
+        for (int i = 0; i < inv.getSize(); i++) {
             contents.add(inv.getItem(i));
         }
-        ItemStack updated = BagStore.store(bag, contents);
+        inv.clear();
+
+        ItemStack bag = read(p, session.target());
+        if (bag == null || !session.bagId().equals(BagStore.bagId(bag))) {
+            plugin.getLogger().warning("背包窗口关闭时来源背包已不在原位：" + p.getName() + " " + session.bagId()
+                    + "，内容退回玩家");
+            giveBack(p, contents);
+            return null;
+        }
+        ItemStack updated;
+        try {
+            updated = BagStore.store(bag, contents);
+        } catch (BagStore.BagDataException e) {
+            plugin.getLogger().log(Level.WARNING, "背包内容无法保存，内容退回玩家：" + p.getName() + " " + session.bagId(), e);
+            updated = BagStore.store(bag, List.of());
+            giveBack(p, contents);
+        }
         Tier tier = BagStore.tierOf(updated);
         if (tier != null) {
             LoreBuilder.apply(updated, tier);
         }
-        write(p, target, updated);
+        write(p, session.target(), updated);
+        return updated;
     }
 
-    @EventHandler
-    public void onQuit(PlayerQuitEvent e) {
-        openTarget.remove(e.getPlayer().getUniqueId());
+    private static void giveBack(Player p, List<ItemStack> items) {
+        for (ItemStack item : items) {
+            if (item == null || item.getType().isAir()) {
+                continue;
+            }
+            for (ItemStack left : p.getInventory().addItem(item).values()) {
+                p.getWorld().dropItemNaturally(p.getLocation(), left);
+            }
+        }
     }
 }

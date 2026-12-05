@@ -27,7 +27,16 @@ public final class LoreBuilder {
         lore.add(Component.text("Shift+右键 染色", NamedTextColor.DARK_GRAY)
                 .decoration(TextDecoration.ITALIC, false));
 
-        List<ItemStack> contents = BagStore.contents(bag, tier.capacity());
+        List<ItemStack> contents;
+        try {
+            contents = BagStore.contents(bag, tier.capacity());
+        } catch (BagStore.BagDataException e) {
+            lore.add(Component.text("（内容无法读取）", NamedTextColor.RED)
+                    .decoration(TextDecoration.ITALIC, false));
+            meta.lore(lore);
+            bag.setItemMeta(meta);
+            return;
+        }
         List<String> names = new ArrayList<>();
         for (ItemStack c : contents) {
             if (c != null && !c.getType().isAir()) {

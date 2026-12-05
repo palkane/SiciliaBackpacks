@@ -42,6 +42,8 @@ public final class BackpacksPlugin extends JavaPlugin implements Listener {
         swapListener.setWindow(doubleTapMs);
         getServer().getPluginManager().registerEvents(swapListener, this);
 
+        getServer().getPluginManager().registerEvents(new CraftListener(), this);
+
         dyeMenu = new DyeMenu(this);
         getServer().getPluginManager().registerEvents(dyeMenu, this);
 
@@ -59,6 +61,7 @@ public final class BackpacksPlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        if (gui != null) gui.closeAll();
         if (backDisplay != null) backDisplay.shutdown();
         getLogger().info("SiciliaBackpacks disabled");
     }
