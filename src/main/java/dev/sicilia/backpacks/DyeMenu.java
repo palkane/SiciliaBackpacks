@@ -71,10 +71,10 @@ public final class DyeMenu implements Listener {
     }
 
     private static final class ZoneHolder implements InventoryHolder {
-        final BackpackGui.Target target;
+        final int target;
         Inventory inventory;
 
-        ZoneHolder(BackpackGui.Target target) {
+        ZoneHolder(int target) {
             this.target = target;
         }
 
@@ -85,11 +85,11 @@ public final class DyeMenu implements Listener {
     }
 
     private static final class PaletteHolder implements InventoryHolder {
-        final BackpackGui.Target target;
+        final int target;
         final int zone;
         Inventory inventory;
 
-        PaletteHolder(BackpackGui.Target target, int zone) {
+        PaletteHolder(int target, int zone) {
             this.target = target;
             this.zone = zone;
         }
@@ -100,16 +100,13 @@ public final class DyeMenu implements Listener {
         }
     }
 
-    private record Pending(BackpackGui.Target target, int zone, long expires) {
+    private record Pending(int target, int zone, long expires) {
     }
 
     private final Map<UUID, Pending> pending = new HashMap<>();
 
-    public void open(Player p, int bagSlot) {
-        open(p, BackpackGui.Target.inventory(bagSlot));
-    }
-
-    public void open(Player p, BackpackGui.Target target) {
+    /** target：背包所在的玩家背包格。 */
+    public void open(Player p, int target) {
         ItemStack bag = bag(p, target);
         Tier tier = BagStore.tierOf(bag);
         if (tier == null) {
@@ -133,7 +130,7 @@ public final class DyeMenu implements Listener {
         p.openInventory(inv);
     }
 
-    private void openPalette(Player p, BackpackGui.Target target, int zone) {
+    private void openPalette(Player p, int target, int zone) {
         ItemStack bag = bag(p, target);
         Tier tier = BagStore.tierOf(bag);
         if (tier == null) {
@@ -235,7 +232,7 @@ public final class DyeMenu implements Listener {
         }
     }
 
-    private void apply(Player p, BackpackGui.Target target, int zone, int rgb) {
+    private void apply(Player p, int target, int zone, int rgb) {
         ItemStack bag = bag(p, target);
         Tier tier = BagStore.tierOf(bag);
         if (tier == null) {
@@ -253,18 +250,12 @@ public final class DyeMenu implements Listener {
     }
 
 
-    private ItemStack bag(Player p, BackpackGui.Target target) {
-        if (!target.accessory()) return p.getInventory().getItem(target.index());
-        return AccessoryBridge.equipped(p, target.index());
+    private static ItemStack bag(Player p, int target) {
+        return p.getInventory().getItem(target);
     }
 
-    private void write(Player p, BackpackGui.Target target, ItemStack item) {
-        if (!target.accessory()) {
-            p.getInventory().setItem(target.index(), item);
-            return;
-        }
-        AccessoryBridge.equip(p, target.index(), item);
-        plugin.backDisplay().refresh(p);
+    private static void write(Player p, int target, ItemStack item) {
+        p.getInventory().setItem(target, item);
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -296,8 +287,7 @@ public final class DyeMenu implements Listener {
         });
     }
 
-    /** LOW：先于配饰栏的潜行右键快捷装备认领这个手势，配饰栏看到 useItemInHand=DENY 就不再处理。 */
-    @EventHandler(priority = EventPriority.LOW)
+    @EventHandler(priority = EventPriority.HIGH)
     public void onInteract(PlayerInteractEvent e) {
         if (e.getHand() != EquipmentSlot.HAND || !e.getPlayer().isSneaking()) {
             return;

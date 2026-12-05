@@ -14,7 +14,7 @@ import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 
-/** Double-tap F (swap hands) within the configured window opens the held backpack or the one in the accessory back slot. */
+/** Double-tap F (swap hands) within the configured window opens the backpack held in either hand. */
 public final class SwapListener implements Listener {
     private final Plugin plugin;
     private final Map<UUID, Long> lastSwap = new HashMap<>();
@@ -36,9 +36,7 @@ public final class SwapListener implements Listener {
         Player p = e.getPlayer();
         // 事件里的 getMainHandItem() 是“将要换到主手”的物品（即当前副手），这里要看两只手当前实际拿着什么
         int handSlot = handSlot(p);
-        boolean equipped = handSlot < 0 && AccessoryBridge.available()
-                && BagStore.tier(AccessoryBridge.equipped(p)) > 0;
-        if (handSlot < 0 && !equipped) {
+        if (handSlot < 0) {
             lastSwap.remove(p.getUniqueId());
             return;
         }
@@ -53,11 +51,7 @@ public final class SwapListener implements Listener {
             return;
         }
         // 第一次按 F 已把背包换到另一只手，第二次按下时就打开它现在所在的那只手
-        if (handSlot >= 0) {
-            bang().gui().open(p, handSlot);
-        } else {
-            bang().gui().openAccessory(p);
-        }
+        bang().gui().open(p, handSlot);
     }
 
     private static int handSlot(Player p) {
