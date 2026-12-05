@@ -5,3 +5,13 @@ allowed-worlds:
 double-tap-ms: 350
 # Refuse opening and moving into expedition GUIs while in a WasteCity raid/tutorial.
 raid-guard: true
+# Backpack shown on the back while it sits in the accessories back slot
+# (only when the player has no HMCCosmetics backpack cosmetic of their own).
+back-display:
+  enabled: true
+  # Translation is relative to the player's back, in blocks: y up, z negative = behind.
+  y: 1.15
+  z: -0.45
+  # Extra rotation of the model around the vertical axis, in degrees.
+  yaw: 0.0
+  scale: 1.0

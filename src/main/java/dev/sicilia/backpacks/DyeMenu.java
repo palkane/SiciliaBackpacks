@@ -71,11 +71,11 @@ public final class DyeMenu implements Listener {
     }
 
     private static final class ZoneHolder implements InventoryHolder {
-        final int bagSlot;
+        final BackpackGui.Target target;
         Inventory inventory;
 
-        ZoneHolder(int bagSlot) {
-            this.bagSlot = bagSlot;
+        ZoneHolder(BackpackGui.Target target) {
+            this.target = target;
         }
 
         @Override
@@ -85,12 +85,12 @@ public final class DyeMenu implements Listener {
     }
 
     private static final class PaletteHolder implements InventoryHolder {
-        final int bagSlot;
+        final BackpackGui.Target target;
         final int zone;
         Inventory inventory;
 
-        PaletteHolder(int bagSlot, int zone) {
-            this.bagSlot = bagSlot;
+        PaletteHolder(BackpackGui.Target target, int zone) {
+            this.target = target;
             this.zone = zone;
         }
 
@@ -100,13 +100,17 @@ public final class DyeMenu implements Listener {
         }
     }
 
-    private record Pending(int bagSlot, int zone, long expires) {
+    private record Pending(BackpackGui.Target target, int zone, long expires) {
     }
 
     private final Map<UUID, Pending> pending = new HashMap<>();
 
     public void open(Player p, int bagSlot) {
-        ItemStack bag = p.getInventory().getItem(bagSlot);
+        open(p, BackpackGui.Target.inventory(bagSlot));
+    }
+
+    public void open(Player p, BackpackGui.Target target) {
+        ItemStack bag = bag(p, target);
         Tier tier = BagStore.tierOf(bag);
         if (tier == null) {
             p.sendMessage(Component.text("手持一个背包才能染色", NamedTextColor.RED));
@@ -115,7 +119,7 @@ public final class DyeMenu implements Listener {
         int[] colors = BackpackColors.read(bag);
         Component title = Component.text("[背包] 染色 · " + tier.name, NamedTextColor.GOLD)
                 .decoration(TextDecoration.ITALIC, false);
-        ZoneHolder holder = new ZoneHolder(bagSlot);
+        ZoneHolder holder = new ZoneHolder(target);
         Inventory inv = Bukkit.createInventory(holder, 27, title);
         holder.inventory = inv;
         for (int i = 0; i < inv.getSize(); i++) {
@@ -129,8 +133,8 @@ public final class DyeMenu implements Listener {
         p.openInventory(inv);
     }
 
-    private void openPalette(Player p, int bagSlot, int zone) {
-        ItemStack bag = p.getInventory().getItem(bagSlot);
+    private void openPalette(Player p, BackpackGui.Target target, int zone) {
+        ItemStack bag = bag(p, target);
         Tier tier = BagStore.tierOf(bag);
         if (tier == null) {
             p.closeInventory();
@@ -141,7 +145,7 @@ public final class DyeMenu implements Listener {
         Component title = Component.text("[背包] 染色 · " + BackpackColors.ZONE_NAMES[zone]
                 + " · " + BackpackColors.hex(current), NamedTextColor.GOLD)
                 .decoration(TextDecoration.ITALIC, false);
-        PaletteHolder holder = new PaletteHolder(bagSlot, zone);
+        PaletteHolder holder = new PaletteHolder(target, zone);
         Inventory inv = Bukkit.createInventory(holder, 54, title);
         holder.inventory = inv;
         for (int i = 0; i < inv.getSize(); i++) {
@@ -178,12 +182,12 @@ public final class DyeMenu implements Listener {
             }
             for (int zone = 0; zone < ZONE_COUNT; zone++) {
                 if (raw == ZONE_SLOTS[zone]) {
-                    openPalette(p, holder.bagSlot, zone);
+                    openPalette(p, holder.target, zone);
                     return;
                 }
             }
             if (raw == RESET_ALL_SLOT) {
-                ItemStack bag = p.getInventory().getItem(holder.bagSlot);
+                ItemStack bag = bag(p, holder.target);
                 Tier tier = BagStore.tierOf(bag);
                 if (tier == null) {
                     p.closeInventory();
@@ -192,8 +196,8 @@ public final class DyeMenu implements Listener {
                 }
                 ItemStack painted = BackpackColors.paint(bag, tier, BackpackColors.DEFAULT);
                 LoreBuilder.apply(painted, tier);
-                p.getInventory().setItem(holder.bagSlot, painted);
-                open(p, holder.bagSlot);
+                write(p, holder.target, painted);
+                open(p, holder.target);
                 p.sendMessage(Component.text("已恢复原始配色", NamedTextColor.GREEN));
             }
             return;
@@ -204,16 +208,16 @@ public final class DyeMenu implements Listener {
                 return;
             }
             if (raw < BASIC.length) {
-                apply(p, holder.bagSlot, holder.zone, BASIC[raw]);
+                apply(p, holder.target, holder.zone, BASIC[raw]);
                 return;
             }
             if (raw >= 18 && raw < 45) {
                 int hue = (raw - 18) * 13;
-                apply(p, holder.bagSlot, holder.zone, hsv((hue % 360) / 360f, 0.62f, 0.95f));
+                apply(p, holder.target, holder.zone, hsv((hue % 360) / 360f, 0.62f, 0.95f));
                 return;
             }
             if (raw == CUSTOM_SLOT) {
-                pending.put(p.getUniqueId(), new Pending(holder.bagSlot, holder.zone,
+                pending.put(p.getUniqueId(), new Pending(holder.target, holder.zone,
                         System.currentTimeMillis() + 60_000L));
                 p.closeInventory();
                 p.sendMessage(Component.text("在聊天栏输入颜色：", NamedTextColor.YELLOW)
@@ -222,17 +226,17 @@ public final class DyeMenu implements Listener {
                 return;
             }
             if (raw == BACK_SLOT) {
-                open(p, holder.bagSlot);
+                open(p, holder.target);
                 return;
             }
             if (raw == RESET_ZONE_SLOT) {
-                apply(p, holder.bagSlot, holder.zone, BackpackColors.DEFAULT[holder.zone]);
+                apply(p, holder.target, holder.zone, BackpackColors.DEFAULT[holder.zone]);
             }
         }
     }
 
-    private void apply(Player p, int bagSlot, int zone, int rgb) {
-        ItemStack bag = p.getInventory().getItem(bagSlot);
+    private void apply(Player p, BackpackGui.Target target, int zone, int rgb) {
+        ItemStack bag = bag(p, target);
         Tier tier = BagStore.tierOf(bag);
         if (tier == null) {
             p.closeInventory();
@@ -243,9 +247,24 @@ public final class DyeMenu implements Listener {
         colors[zone] = rgb & 0xFFFFFF;
         ItemStack painted = BackpackColors.paint(bag, tier, colors);
         LoreBuilder.apply(painted, tier);
-        p.getInventory().setItem(bagSlot, painted);
+        write(p, target, painted);
         p.sendActionBar(Component.text(BackpackColors.ZONE_NAMES[zone] + " → "
                 + BackpackColors.hex(rgb), NamedTextColor.AQUA));
+    }
+
+
+    private ItemStack bag(Player p, BackpackGui.Target target) {
+        if (!target.accessory()) return p.getInventory().getItem(target.index());
+        return AccessoryBridge.equipped(p, target.index());
+    }
+
+    private void write(Player p, BackpackGui.Target target, ItemStack item) {
+        if (!target.accessory()) {
+            p.getInventory().setItem(target.index(), item);
+            return;
+        }
+        AccessoryBridge.equip(p, target.index(), item);
+        plugin.backDisplay().refresh(p);
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -272,8 +291,8 @@ public final class DyeMenu implements Listener {
             return;
         }
         Bukkit.getScheduler().runTask(plugin, () -> {
-            apply(e.getPlayer(), task.bagSlot(), task.zone(), rgb);
-            openPalette(e.getPlayer(), task.bagSlot(), task.zone());
+            apply(e.getPlayer(), task.target(), task.zone(), rgb);
+            openPalette(e.getPlayer(), task.target(), task.zone());
         });
     }
 

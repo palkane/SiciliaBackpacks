@@ -79,11 +79,18 @@ public final class BackpackCommand implements CommandExecutor {
                 return true;
             }
             int dyeSlot = p.getInventory().getHeldItemSlot();
-            if (BagStore.tier(p.getInventory().getItem(dyeSlot)) == 0) {
-                p.sendMessage(Component.text("手持一个背包才能染色", NamedTextColor.RED));
+            if (BagStore.tier(p.getInventory().getItem(dyeSlot)) > 0) {
+                plugin.dyeMenu().open(p, dyeSlot);
                 return true;
             }
-            plugin.dyeMenu().open(p, dyeSlot);
+            if (AccessoryBridge.available()) {
+                int index = AccessoryBridge.index(p);
+                if (index >= 0 && BagStore.tier(AccessoryBridge.equipped(p, index)) > 0) {
+                    plugin.dyeMenu().open(p, BackpackGui.Target.accessory(index));
+                    return true;
+                }
+            }
+            p.sendMessage(Component.text("手持一个背包或把它放进背部槽才能染色", NamedTextColor.RED));
             return true;
         }
 
@@ -103,15 +110,32 @@ public final class BackpackCommand implements CommandExecutor {
             }
             int slot = p.getInventory().getHeldItemSlot();
             ItemStack held = p.getInventory().getItem(slot);
-            if (held == null || BagStore.tier(held) == 0) {
-                p.sendMessage(Component.text("手持一个背包才能用此命令", NamedTextColor.RED));
+            if (held != null && BagStore.tier(held) > 0) {
+                plugin.gui().open(p, slot);
                 return true;
             }
-            plugin.gui().open(p, slot);
+            if (plugin.gui().openAccessory(p)) {
+                return true;
+            }
+            p.sendMessage(Component.text("手持一个背包或把它放进背部槽才能用此命令", NamedTextColor.RED));
             return true;
         }
 
-        sender.sendMessage(Component.text("用法: /backpack give <1-6> [玩家] | open | dye", NamedTextColor.YELLOW));
+        if (args.length >= 1 && args[0].equalsIgnoreCase("display")) {
+            if (!sender.hasPermission("siciliabackpacks.admin")) {
+                sender.sendMessage(Component.text("无权限", NamedTextColor.RED));
+                return true;
+            }
+            if (!(sender instanceof Player p)) {
+                sender.sendMessage(Component.text("仅玩家可用", NamedTextColor.RED));
+                return true;
+            }
+            plugin.backDisplay().redraw(p);
+            sender.sendMessage(Component.text("已刷新背部背包显示", NamedTextColor.GREEN));
+            return true;
+        }
+
+        sender.sendMessage(Component.text("用法: /backpack give <1-6> [玩家] | open | dye | display", NamedTextColor.YELLOW));
         return true;
     }
 

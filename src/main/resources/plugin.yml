@@ -3,10 +3,11 @@ version: '${version}'
 main: dev.sicilia.backpacks.BackpacksPlugin
 api-version: '26.3'
 description: Six-tier travel backpacks with NBT storage, tooltip preview and raid exclusion
+softdepend: [SiciliaAccessories, HMCCosmetics]
 commands:
   backpack:
     description: Travel backpack management
-    usage: /backpack give <tier> [player] | open
+    usage: /backpack give <tier> [player] | open | dye | display
 permissions:
   siciliabackpacks.admin:
     default: op
