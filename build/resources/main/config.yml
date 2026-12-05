@@ -1,0 +1,7 @@
+# Worlds where backpacks can be used (Main overworld survival). Empty = all.
+allowed-worlds:
+  - world
+# Milliseconds window for double-tap F detection.
+double-tap-ms: 350
+# Refuse opening and moving into expedition GUIs while in a WasteCity raid/tutorial.
+raid-guard: true

@@ -1,0 +1,12 @@
+name: SiciliaBackpacks
+version: '1.0.0'
+main: dev.sicilia.backpacks.BackpacksPlugin
+api-version: '26.3'
+description: Six-tier travel backpacks with NBT storage, tooltip preview and raid exclusion
+commands:
+  backpack:
+    description: Travel backpack management
+    usage: /backpack give <tier> [player] | open
+permissions:
+  siciliabackpacks.admin:
+    default: op

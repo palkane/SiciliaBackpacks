@@ -1,0 +1,48 @@
+plugins {
+    id 'java'
+}
+
+group = 'dev.sicilia'
+version = '1.0.0'
+
+repositories {
+    mavenCentral()
+}
+
+def serverApi = files('../../main/libraries/cn/dreeam/leaf/leaf-api/26.3.build.2-alpha/leaf-api-26.3.build.2-alpha.jar')
+def serverLibraries = fileTree('../../main/libraries') {
+    include 'net/kyori/**/*.jar', 'net/md-5/**/*.jar', 'com/google/guava/**/*.jar'
+    include 'org/jetbrains/**/*.jar', 'org/jspecify/**/*.jar', 'org/yaml/**/*.jar'
+    include 'org/slf4j/**/*.jar', 'com/google/code/gson/**/*.jar'
+    include 'it/unimi/dsi/**/*.jar'
+}
+def nbtApi = fileTree('../../shared-plugin-sync/plugins') {
+    include '*item-nbt-api-plugin-*.jar'
+}
+def craftEngine = fileTree('../../shared-plugin-sync/plugins') {
+    include '*craft-engine-paper-plugin-*.jar'
+}
+
+dependencies {
+    compileOnly serverApi
+    compileOnly serverLibraries
+    compileOnly nbtApi
+    compileOnly craftEngine
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    options.encoding = 'UTF-8'
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('plugin.yml') {
+        expand version: project.version
+    }
+}
