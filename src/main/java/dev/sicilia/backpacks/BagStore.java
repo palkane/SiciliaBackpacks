@@ -167,4 +167,16 @@ public final class BagStore {
         });
         return out;
     }
+
+    /** 只用于外观显示的副本：去掉内容与身份，不把整包物品广播给其他客户端。 */
+    public static ItemStack displayCopy(ItemStack bag) {
+        ItemStack out = bag.clone();
+        out.setAmount(1);
+        NBT.modify(out, (Consumer<ReadWriteItemNBT>) n -> {
+            n.removeKey(T_ITEMS);
+            n.removeKey(T_ID);
+        });
+        out.editMeta(meta -> meta.lore(null));
+        return out;
+    }
 }

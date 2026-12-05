@@ -83,7 +83,14 @@ public final class BackpackCommand implements CommandExecutor {
                 plugin.dyeMenu().open(p, dyeSlot);
                 return true;
             }
-            p.sendMessage(Component.text("手持一个背包才能染色", NamedTextColor.RED));
+            if (AccessoryBridge.available()) {
+                int index = AccessoryBridge.index(p);
+                if (index >= 0 && BagStore.tier(AccessoryBridge.equipped(p, index)) > 0) {
+                    plugin.dyeMenu().open(p, BackpackGui.Target.accessory(index));
+                    return true;
+                }
+            }
+            p.sendMessage(Component.text("手持一个背包或把它放进背部槽才能染色", NamedTextColor.RED));
             return true;
         }
 
@@ -107,11 +114,28 @@ public final class BackpackCommand implements CommandExecutor {
                 plugin.gui().open(p, slot);
                 return true;
             }
-            p.sendMessage(Component.text("手持一个背包才能用此命令", NamedTextColor.RED));
+            if (plugin.gui().openAccessory(p)) {
+                return true;
+            }
+            p.sendMessage(Component.text("手持一个背包或把它放进背部槽才能用此命令", NamedTextColor.RED));
             return true;
         }
 
-        sender.sendMessage(Component.text("用法: /backpack give <1-6> [玩家] | open | dye", NamedTextColor.YELLOW));
+        if (args.length >= 1 && args[0].equalsIgnoreCase("display")) {
+            if (!sender.hasPermission("siciliabackpacks.admin")) {
+                sender.sendMessage(Component.text("无权限", NamedTextColor.RED));
+                return true;
+            }
+            if (!(sender instanceof Player p)) {
+                sender.sendMessage(Component.text("仅玩家可用", NamedTextColor.RED));
+                return true;
+            }
+            plugin.backDisplay().redraw(p);
+            sender.sendMessage(Component.text("已刷新背部背包显示", NamedTextColor.GREEN));
+            return true;
+        }
+
+        sender.sendMessage(Component.text("用法: /backpack give <1-6> [玩家] | open | dye | display", NamedTextColor.YELLOW));
         return true;
     }
 

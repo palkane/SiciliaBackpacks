@@ -29,13 +29,23 @@ import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.plugin.Plugin;
 
 /**
- * 背包窗口：打开时记下来源格和背包身份，窗口开着时锁住来源格，
+ * 背包窗口：打开时记下来源（玩家背包格或配饰背部槽）和背包身份，窗口开着时锁住来源格，
  * 关窗、死亡或插件停用时把窗口内容写回同一个背包。背包、潜影盒和 NBT 过大的书不能放进背包。
  * 内容存在物品上，所以来源背包一旦在窗口打开期间被移走就会刷物或丢物，来源格必须锁住。
  */
 public final class BackpackGui implements Listener {
-    /** slot：背包所在的玩家背包格（主手格或副手 40）。 */
-    private record Session(int slot, String bagId, Inventory inventory) {
+    /** 背包来源：玩家背包格子，或配饰栏某个槽位的子槽。 */
+    public record Target(boolean accessory, int index) {
+        public static Target inventory(int slot) {
+            return new Target(false, slot);
+        }
+
+        public static Target accessory(int slotId) {
+            return new Target(true, slotId);
+        }
+    }
+
+    private record Session(Target target, String bagId, Inventory inventory) {
     }
 
     /** 写回结果：写回后的背包（来源不在时为 null）与没能存进去、要还给玩家的物品。 */
@@ -49,8 +59,12 @@ public final class BackpackGui implements Listener {
         this.plugin = plugin;
     }
 
-    public boolean open(Player p, int slot) {
-        ItemStack bag = read(p, slot);
+    public boolean open(Player p, int invSlot) {
+        return open(p, Target.inventory(invSlot));
+    }
+
+    public boolean open(Player p, Target target) {
+        ItemStack bag = read(p, target);
         Tier tier = BagStore.tierOf(bag);
         if (tier == null) {
             return false;
@@ -66,7 +80,7 @@ public final class BackpackGui implements Listener {
         bag = BackpackColors.ensure(bag, tier);
         LoreBuilder.apply(bag, tier);
         bag = BagStore.bindId(bag);
-        write(p, slot, bag);
+        write(p, target, bag);
 
         Component title = Component.text("[背包] " + tier.name, NamedTextColor.GOLD)
                 .decoration(TextDecoration.ITALIC, false);
@@ -82,16 +96,38 @@ public final class BackpackGui implements Listener {
         if (p.getOpenInventory().getTopInventory() != inv) {
             return true;
         }
-        sessions.put(p.getUniqueId(), new Session(slot, BagStore.bagId(bag), inv));
+        sessions.put(p.getUniqueId(), new Session(target, BagStore.bagId(bag), inv));
         return true;
     }
 
-    private static ItemStack read(Player p, int slot) {
-        return slot < 0 ? null : p.getInventory().getItem(slot);
+    /** 打开配饰栏背部槽里的背包。 */
+    public boolean openAccessory(Player p) {
+        if (!AccessoryBridge.available()) {
+            return false;
+        }
+        int index = AccessoryBridge.index(p);
+        if (index < 0) {
+            return false;
+        }
+        return open(p, Target.accessory(index));
     }
 
-    private static void write(Player p, int slot, ItemStack bag) {
-        p.getInventory().setItem(slot, bag);
+    private ItemStack read(Player p, Target target) {
+        if (!target.accessory()) {
+            return target.index() < 0 ? null : p.getInventory().getItem(target.index());
+        }
+        return AccessoryBridge.equipped(p, target.index());
+    }
+
+    private void write(Player p, Target target, ItemStack bag) {
+        if (!target.accessory()) {
+            p.getInventory().setItem(target.index(), bag);
+            return;
+        }
+        AccessoryBridge.equip(p, target.index(), bag);
+        if (plugin instanceof BackpacksPlugin backpacks) {
+            backpacks.backDisplay().refresh(p);
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -101,7 +137,7 @@ public final class BackpackGui implements Listener {
             return;
         }
         Session session = sessions.get(p.getUniqueId());
-        if (session != null && touchesSource(e, session.slot())) {
+        if (session != null && touchesSource(e, session.target())) {
             e.setCancelled(true);
             return;
         }
@@ -132,7 +168,11 @@ public final class BackpackGui implements Listener {
     }
 
     /** 点击、数字键、丢弃或副手交换会动到正在打开的那个背包所在的格子。 */
-    private static boolean touchesSource(InventoryClickEvent e, int src) {
+    private static boolean touchesSource(InventoryClickEvent e, Target target) {
+        if (target.accessory()) {
+            return false;
+        }
+        int src = target.index();
         if (e.getClickedInventory() instanceof PlayerInventory && e.getSlot() == src) {
             return true;
         }
@@ -250,7 +290,7 @@ public final class BackpackGui implements Listener {
         }
         inv.clear();
 
-        ItemStack bag = read(p, session.slot());
+        ItemStack bag = read(p, session.target());
         if (bag == null || !session.bagId().equals(BagStore.bagId(bag))) {
             plugin.getLogger().warning("背包窗口关闭时来源背包已不在原位：" + p.getName() + " " + session.bagId()
                     + "，内容退回玩家");
@@ -269,7 +309,7 @@ public final class BackpackGui implements Listener {
         if (tier != null) {
             LoreBuilder.apply(updated, tier);
         }
-        write(p, session.slot(), updated);
+        write(p, session.target(), updated);
         return new Outcome(updated, returned);
     }
 
