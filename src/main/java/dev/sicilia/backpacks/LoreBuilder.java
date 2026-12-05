@@ -24,6 +24,8 @@ public final class LoreBuilder {
                 .decoration(TextDecoration.ITALIC, false));
         lore.add(Component.text("容量 " + tier.rows + " 行 · " + tier.capacity() + " 格", NamedTextColor.DARK_GRAY)
                 .decoration(TextDecoration.ITALIC, false));
+        lore.add(Component.text("Shift+右键 染色", NamedTextColor.DARK_GRAY)
+                .decoration(TextDecoration.ITALIC, false));
 
         List<ItemStack> contents = BagStore.contents(bag, tier.capacity());
         List<String> names = new ArrayList<>();

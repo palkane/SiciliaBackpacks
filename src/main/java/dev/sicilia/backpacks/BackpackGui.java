@@ -36,6 +36,8 @@ public final class BackpackGui implements Listener {
         if (tier == null) {
             return false;
         }
+        bag = BackpackColors.ensure(bag, tier);
+        LoreBuilder.apply(bag, tier);
         bag = BagStore.bindId(bag);
         p.getInventory().setItem(invSlot, bag);
 

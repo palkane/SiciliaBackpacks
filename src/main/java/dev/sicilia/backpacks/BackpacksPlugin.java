@@ -6,6 +6,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class BackpacksPlugin extends JavaPlugin {
     private BackpackGui gui;
     private SwapListener swapListener;
+    private DyeMenu dyeMenu;
 
     @Override
     public void onEnable() {
@@ -24,6 +25,9 @@ public final class BackpacksPlugin extends JavaPlugin {
         swapListener.setWindow(doubleTapMs);
         getServer().getPluginManager().registerEvents(swapListener, this);
 
+        dyeMenu = new DyeMenu(this);
+        getServer().getPluginManager().registerEvents(dyeMenu, this);
+
         var cmd = getCommand("backpack");
         if (cmd != null) {
             cmd.setExecutor(new BackpackCommand(this));
@@ -40,6 +44,10 @@ public final class BackpacksPlugin extends JavaPlugin {
 
     public BackpackGui gui() {
         return gui;
+    }
+
+    public DyeMenu dyeMenu() {
+        return dyeMenu;
     }
 
     public List<String> allowedWorlds() {

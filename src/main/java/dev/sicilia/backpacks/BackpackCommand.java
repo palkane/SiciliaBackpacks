@@ -64,6 +64,29 @@ public final class BackpackCommand implements CommandExecutor {
             return true;
         }
 
+        if (args.length >= 1 && (args[0].equalsIgnoreCase("dye") || args[0].equalsIgnoreCase("染色"))) {
+            if (!(sender instanceof Player p)) {
+                sender.sendMessage(Component.text("仅玩家可用", NamedTextColor.RED));
+                return true;
+            }
+            List<String> allowedDye = plugin.allowedWorlds();
+            if (!RaidGuard.worldAllowed(p, allowedDye)) {
+                p.sendMessage(Component.text("背包只能在主世界使用", NamedTextColor.RED));
+                return true;
+            }
+            if (RaidGuard.inRaid(p)) {
+                p.sendMessage(Component.text("副本里不能整理随身背包", NamedTextColor.RED));
+                return true;
+            }
+            int dyeSlot = p.getInventory().getHeldItemSlot();
+            if (BagStore.tier(p.getInventory().getItem(dyeSlot)) == 0) {
+                p.sendMessage(Component.text("手持一个背包才能染色", NamedTextColor.RED));
+                return true;
+            }
+            plugin.dyeMenu().open(p, dyeSlot);
+            return true;
+        }
+
         if (args.length >= 1 && args[0].equalsIgnoreCase("open")) {
             if (!(sender instanceof Player p)) {
                 sender.sendMessage(Component.text("仅玩家可用", NamedTextColor.RED));
@@ -88,7 +111,7 @@ public final class BackpackCommand implements CommandExecutor {
             return true;
         }
 
-        sender.sendMessage(Component.text("用法: /backpack give <1-6> [玩家] | open", NamedTextColor.YELLOW));
+        sender.sendMessage(Component.text("用法: /backpack give <1-6> [玩家] | open | dye", NamedTextColor.YELLOW));
         return true;
     }
 
@@ -102,6 +125,7 @@ public final class BackpackCommand implements CommandExecutor {
             n.setInteger(BagStore.T_TIER, tier.rows);
             n.setInteger(BagStore.T_FRESH, 1);
         });
+        item = BackpackColors.paint(item, tier, BackpackColors.DEFAULT);
         LoreBuilder.apply(item, tier);
         return item;
     }
