@@ -19,8 +19,19 @@ public final class RaidGuard {
     }
 
     public static boolean inRaid(Player p) {
+        Object phase = phase(p);
+        return "raid".equals(phase) || "tutorial".equals(phase) || "preparing".equals(phase)
+                || "switching".equals(phase);
+    }
+
+    /** Out on an expedition run itself (not the tutorial or the hand-off), where double-tap F opens the raid map. */
+    public static boolean inRun(Player p) {
+        return "raid".equals(phase(p));
+    }
+
+    private static Object phase(Player p) {
         if (!enabled || Bukkit.getPluginManager().getPlugin("SiciliaWasteCity") == null) {
-            return false;
+            return null;
         }
         try {
             if (!resolved) {
@@ -28,14 +39,9 @@ public final class RaidGuard {
                 phaseMethod = api.getMethod("phase", String.class);
                 resolved = true;
             }
-            if (phaseMethod == null) {
-                return false;
-            }
-            Object phase = phaseMethod.invoke(null, p.getUniqueId().toString());
-            return "raid".equals(phase) || "tutorial".equals(phase) || "preparing".equals(phase)
-                    || "switching".equals(phase);
+            return phaseMethod == null ? null : phaseMethod.invoke(null, p.getUniqueId().toString());
         } catch (Throwable t) {
-            return false;
+            return null;
         }
     }
 

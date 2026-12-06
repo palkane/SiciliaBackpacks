@@ -14,7 +14,7 @@ import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 
-/** Double-tap F (swap hands) within the configured window opens the held backpack or the one in the accessory back slot. */
+/** Double-tap F (swap hands) within the configured window opens the held backpack or the one in the accessory back slot; inside an expedition run the gesture belongs to the WasteCity raid map. */
 public final class SwapListener implements Listener {
     private final Plugin plugin;
     private final Map<UUID, Long> lastSwap = new HashMap<>();
@@ -34,6 +34,11 @@ public final class SwapListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH)
     public void onSwap(PlayerSwapHandItemsEvent e) {
         Player p = e.getPlayer();
+        // 出征副本里双击 F 归废城地图（SiciliaWasteCity FieldMap），背包在副本里本来也打不开，这里不抢这个手势
+        if (RaidGuard.inRun(p)) {
+            lastSwap.remove(p.getUniqueId());
+            return;
+        }
         // 事件里的 getMainHandItem() 是“将要换到主手”的物品（即当前副手），这里要看两只手当前实际拿着什么
         int handSlot = handSlot(p);
         boolean equipped = handSlot < 0 && AccessoryBridge.available()
