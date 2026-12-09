@@ -1,5 +1,7 @@
 package dev.sicilia.backpacks;
 
+import dev.sicilia.backpacks.api.BackpackOpenEvent;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -96,6 +98,7 @@ public final class BackpackGui implements Listener {
             return true;
         }
         sessions.put(p.getUniqueId(), new Session(target, BagStore.bagId(bag), inv));
+        Bukkit.getPluginManager().callEvent(new BackpackOpenEvent(p, tier.rows, target.accessory()));
         return true;
     }
 

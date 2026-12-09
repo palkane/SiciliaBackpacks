@@ -1,6 +1,7 @@
 package dev.sicilia.backpacks;
 
 import dev.lumamenu.LumaMenuApi;
+import dev.sicilia.backpacks.api.BackpackDyeEvent;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -104,7 +105,9 @@ final class DyeSessions {
             }
             case "reset-all" -> {
                 ItemStack bag = menu.bag(s.player, s.target);
-                menu.write(s.player, s.target, BackpackColors.paint(bag, BagStore.tierOf(bag), BackpackColors.DEFAULT));
+                Tier tier = BagStore.tierOf(bag);
+                menu.write(s.player, s.target, BackpackColors.paint(bag, tier, BackpackColors.DEFAULT));
+                Bukkit.getPluginManager().callEvent(new BackpackDyeEvent(s.player, tier.rows, -1));
                 s.notice = "已全部恢复原色";
             }
             case "custom" -> {
@@ -144,6 +147,7 @@ final class DyeSessions {
         int[] colors = BackpackColors.read(bag);
         colors[s.zone] = rgb & 0xFFFFFF;
         menu.write(s.player, s.target, BackpackColors.paint(bag, tier, colors));
+        Bukkit.getPluginManager().callEvent(new BackpackDyeEvent(s.player, tier.rows, s.zone));
     }
 
     private void refresh(Session s) {
