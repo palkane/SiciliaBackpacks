@@ -195,7 +195,6 @@ public final class DyeMenu implements Listener {
                     return;
                 }
                 ItemStack painted = BackpackColors.paint(bag, tier, BackpackColors.DEFAULT);
-                LoreBuilder.apply(painted, tier);
                 write(p, holder.target, painted);
                 open(p, holder.target);
                 p.sendMessage(Component.text("已恢复原始配色", NamedTextColor.GREEN));
@@ -246,7 +245,6 @@ public final class DyeMenu implements Listener {
         int[] colors = BackpackColors.read(bag);
         colors[zone] = rgb & 0xFFFFFF;
         ItemStack painted = BackpackColors.paint(bag, tier, colors);
-        LoreBuilder.apply(painted, tier);
         write(p, target, painted);
         p.sendActionBar(Component.text(BackpackColors.ZONE_NAMES[zone] + " → "
                 + BackpackColors.hex(rgb), NamedTextColor.AQUA));

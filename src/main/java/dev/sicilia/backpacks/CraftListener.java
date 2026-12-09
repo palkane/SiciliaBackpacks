@@ -47,7 +47,6 @@ final class CraftListener implements Listener {
             return;
         }
         ItemStack upgraded = BackpackColors.ensure(BagStore.carryOver(source, result), target);
-        LoreBuilder.apply(upgraded, target);
         inv.setResult(upgraded);
     }
 }

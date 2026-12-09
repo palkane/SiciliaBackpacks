@@ -79,7 +79,7 @@ public final class BackpackGui implements Listener {
             return true;
         }
         bag = BackpackColors.ensure(bag, tier);
-        LoreBuilder.apply(bag, tier);
+        bag.editMeta(meta -> meta.lore(null));
         bag = BagStore.bindId(bag);
         write(p, target, bag);
 
@@ -337,7 +337,7 @@ public final class BackpackGui implements Listener {
         }
         Tier tier = BagStore.tierOf(updated);
         if (tier != null) {
-            LoreBuilder.apply(updated, tier);
+            updated.editMeta(meta -> meta.lore(null));
         }
         write(p, session.target(), updated);
         return new Outcome(updated, returned);

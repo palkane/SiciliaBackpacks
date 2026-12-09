@@ -140,7 +140,6 @@ public final class BackpackCommand implements CommandExecutor {
             });
         }
         item = BackpackColors.paint(item, tier, BackpackColors.DEFAULT);
-        LoreBuilder.apply(item, tier);
         return item;
     }
 
