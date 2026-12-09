@@ -2,8 +2,8 @@ name: SiciliaBackpacks
 version: '${version}'
 main: dev.sicilia.backpacks.BackpacksPlugin
 api-version: '26.3'
-description: Six-tier travel backpacks with NBT storage, tooltip preview and raid exclusion
-softdepend: [SiciliaAccessories, HMCCosmetics, CraftEngine, SiciliaWasteCity]
+description: Six-tier travel backpacks with NBT storage, dyeing and raid exclusion
+softdepend: [SiciliaAccessories, HMCCosmetics, CraftEngine, SiciliaWasteCity, LumaMenu]
 commands:
   backpack:
     description: Travel backpack management

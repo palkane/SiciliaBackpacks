@@ -53,6 +53,7 @@ public final class BackpacksPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (dyeMenu != null) dyeMenu.closeAll();
         if (gui != null) gui.closeAll();
         if (backDisplay != null) backDisplay.shutdown();
         getLogger().info("SiciliaBackpacks disabled");
