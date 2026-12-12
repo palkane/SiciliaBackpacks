@@ -26,7 +26,7 @@ final class UpgradePanel {
         this.modules = modules;
     }
 
-    void select(int index) {
+    private void select(int index) {
         selected = index;
         page = 0;
     }

@@ -38,7 +38,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
     private static final class Track {
         final Player player;
         final Inventory inventory;
-        final int first, size, header;
+        final int first, size;
         final List<Integer> types;
         final IntConsumer scroll;
         final Map<Integer, Integer> selected = new ConcurrentHashMap<>();
@@ -53,7 +53,6 @@ final class BundleScroll implements PacketListener, AutoCloseable {
             this.inventory = inventory;
             first = offset;
             size = first == 0 ? inventory.getSize() : first + 36;
-            header = first == 0 ? 0 : first + 27;
             this.types = types;
             this.scroll = scroll;
         }
@@ -63,7 +62,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
         }
 
         boolean storage(int raw) {
-            return tracked(raw) && (raw < header || raw >= header + 9);
+            return tracked(raw) && (first != 0 || raw >= BagWindow.FIRST);
         }
     }
 
@@ -113,8 +112,10 @@ final class BundleScroll implements PacketListener, AutoCloseable {
         Track track = active.get(player.getUniqueId());
         if (track == null) return;
         int raw = event.getRawSlot();
-        if (control(raw - track.header) && event.getClick() == ClickType.RIGHT && !event.isCancelled()
-                && !QuickMoves.empty(event.getCursor())) {
+        boolean toggle = track.first == 0 ? control(raw) && event.getClick() == ClickType.RIGHT
+                : track.storage(raw) && event.getClick() == ClickType.SHIFT_RIGHT;
+        if (toggle && !event.isCancelled() && !QuickMoves.empty(event.getCursor())) {
+            if (track.first != 0) event.setCancelled(true);
             track.dragMode = !track.dragMode;
             track.refresh = true;
         } else if (track.storage(raw)) {

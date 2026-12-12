@@ -1,9 +1,11 @@
 package dev.sicilia.backpacks;
 
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Inventory;
@@ -32,11 +34,16 @@ final class Station {
     private final BundleScroll wheel;
     private final Upgrade type;
     private final SimpleContainer bag;
-    private final SimpleContainer controls = new SimpleContainer(10);
+    private static final int VISIBLE = 36;
+    private final Slot[] rows;
+    private final List<Slot> storage = new ArrayList<>();
+    private final RecipeStorage recipes;
+    private final Slot source;
+    private final SimpleContainer padding = new SimpleContainer(1);
     private final Stove stove;
     private final int selected;
     private AbstractContainerMenu menu;
-    private int top, header, row, result;
+    private int top, row, result;
     private BukkitTask cooking;
 
     Station(BackpackGui gui, BackpackGui.Session session, Player player, BundleScroll wheel) {
@@ -51,22 +58,39 @@ final class Station {
         stove = type.furnace() ? new Stove(owner.level(), type, module) : null;
         bag = new SimpleContainer(session.window().contents.size());
         for (int i = 0; i < bag.getContainerSize(); i++) bag.getItems().set(i, asNMSCopy(session.window().contents.get(i)));
-        row = session.window().row();
+        rows = new Slot[VISIBLE + session.window().tier.storageRows() * 9];
+        var inv = owner.getInventory();
+        int locked = session.target().accessory() ? -1 : session.target().index();
+        source = locked >= 0 && locked < VISIBLE ? locked(inv, locked) : null;
+        for (int i = 0; i < VISIBLE; i++) {
+            int index = (i + 9) % VISIBLE;
+            rows[i] = index == locked ? source : new Slot(inv, index, 0, 0);
+            if (rows[i] != source) storage.add(rows[i]);
+        }
+        int playerSize = storage.size();
+        padding.setItem(0, asNMSCopy(BackpackGui.marker(Material.GRAY_STAINED_GLASS_PANE, null, false)));
+        for (int i = VISIBLE; i < rows.length; i++) {
+            int index = i - VISIBLE;
+            if (index >= bag.getContainerSize()) {
+                rows[i] = locked(padding, 0);
+                continue;
+            }
+            rows[i] = new Slot(bag, index, 0, 0) {
+                @Override public boolean mayPlace(ItemStack item) { return acceptsItem(item); }
+            };
+            storage.add(rows[i]);
+        }
+        recipes = new RecipeStorage(owner, storage, playerSize, this::acceptsItem);
     }
 
     boolean open(BackpacksPlugin plugin) {
         var opened = owner.openMenu(new SimpleMenuProvider((id, inv, user) -> {
             menu = create(id, inv);
             menu.checkReachable = false;
-            top = menu.slots.size() - 36;
-            header = top + 27;
+            top = menu.slots.size() - VISIBLE;
             result = type == CRAFT ? 0 : top - 1;
-            controls.setItem(0, asNMSCopy(BackpackGui.marker(Material.ARROW, "返回背包", false)));
-            for (int i = 1; i < 9; i++) refreshControl(i);
-            controls.setItem(9, asNMSCopy(BackpackGui.marker(Material.GRAY_STAINED_GLASS_PANE, null, false)));
-            for (int i = 0; i < 9; i++) bind(header + i, locked(i));
             bindRows();
-            if (scrollable()) wheel.begin(player, inventory(), this::scroll, top);
+            wheel.begin(player, inventory(), this::scroll, top);
             return menu;
         }, Component.literal("随身" + type.title)));
         if (opened.isEmpty() || owner.containerMenu != menu) return false;
@@ -78,40 +102,24 @@ final class Station {
         return menu == null ? null : menu.getBukkitView().getTopInventory();
     }
 
-    private boolean scrollable() {
-        return session.window().tier.storageRows() > 3;
-    }
-
-    private void refreshControl(int index) {
-        var icon = gui.headerItem(session, index, false, scrollable());
-        if (index == selected) icon.editMeta(meta -> meta.lore(List.of(net.kyori.adventure.text.Component.text("使用中"))));
-        controls.setItem(index, asNMSCopy(icon));
-    }
-
-    private Slot locked(int index) {
-        return new Slot(controls, index, 0, 0) {
+    private static Slot locked(Container container, int index) {
+        return new Slot(container, index, 0, 0) {
             @Override public boolean mayPlace(ItemStack item) { return false; }
             @Override public boolean mayPickup(net.minecraft.world.entity.player.Player user) { return false; }
         };
     }
 
-    private void bind(int raw, Slot slot) {
-        slot.index = raw;
-        menu.slots.set(raw, slot);
-    }
-
     private void bindRows() {
-        for (int i = 0; i < 27; i++) {
-            int index = row * 9 + i;
-            bind(top + i, index >= bag.getContainerSize() ? locked(9) : new Slot(bag, index, 0, 0) {
-                @Override public boolean mayPlace(ItemStack item) { return acceptsItem(item); }
-            });
+        for (int i = 0; i < VISIBLE; i++) {
+            var slot = rows[row * 9 + i];
+            slot.index = top + i;
+            menu.slots.set(top + i, slot);
         }
     }
 
     private void scroll(int step) {
         if (owner.containerMenu != menu || !gui.valid(player, session)) return;
-        int next = Math.clamp(row + step, 0, session.window().tier.storageRows() - 3);
+        int next = Math.clamp(row + step, 0, session.window().tier.storageRows());
         if (row == next) return;
         session.moves().reset();
         menu.resetQuickCraft();
@@ -126,12 +134,7 @@ final class Station {
     }
 
     private boolean canClear(List<Slot> slots) {
-        if (!gui.valid(player, session)) return false;
-        var copy = new SimpleContainer(bag.getContainerSize());
-        for (int i = 0; i < bag.getContainerSize(); i++) copy.getItems().set(i, bag.getItem(i).copy());
-        for (var slot : slots) if (slot.hasItem() && (!acceptsItem(slot.getItem())
-                || !copy.addItem(slot.getItem().copy()).isEmpty())) return false;
-        return true;
+        return gui.valid(player, session) && recipes.canClear(slots);
     }
 
     private AbstractContainerMenu create(int id, Inventory inv) {
@@ -141,7 +144,7 @@ final class Station {
                 @Override public PostPlaceAction handlePlacement(boolean max, boolean creative, RecipeHolder<?> recipe,
                                                                  ServerLevel level, Inventory ignored) {
                     if (!canClear(getInputGridSlots())) return PostPlaceAction.NOTHING;
-                    return super.handlePlacement(max, false, recipe, level, new RecipeStorage(Station.this.owner, bag));
+                    return super.handlePlacement(max, false, recipe, level, recipes);
                 }
             };
             case CUTTER -> new StonecutterMenu(id, inv, access);
@@ -154,7 +157,7 @@ final class Station {
                 @Override public PostPlaceAction handlePlacement(boolean max, boolean creative, RecipeHolder<?> recipe,
                                                                  ServerLevel level, Inventory ignored) {
                     if (getSlot(2).hasItem() || !canClear(List.of(getSlot(0)))) return PostPlaceAction.NOTHING;
-                    return super.handlePlacement(max, false, recipe, level, new RecipeStorage(owner, bag));
+                    return super.handlePlacement(max, false, recipe, level, recipes);
                 }
                 {
                     var output = new Slot(stove.slots, 2, 116, 35) {
@@ -181,28 +184,17 @@ final class Station {
             event.setCancelled(true);
             return;
         }
-        wheel.afterClick(player, event);
-        if (raw < 0) return;
-        if (raw >= header) {
-            event.setCancelled(true);
-            int key = raw - header;
-            if (key == 0 && (click == ClickType.LEFT || click == ClickType.RIGHT)) gui.back(player, this, -1);
-            else if (BundleScroll.control(key) && click == ClickType.LEFT && scrollable()) scroll(key == BagWindow.UP ? -1 : 1);
-            else if (key > 0 && key < session.panel().modules.size() && key != selected) {
-                if (click == ClickType.RIGHT && menu.getCarried().isEmpty()
-                        && !QuickMoves.empty(session.panel().modules.get(key))) gui.back(player, this, key);
-                else if (click == ClickType.LEFT) {
-                    session.panel().slot(player, event, key);
-                    refreshControl(key);
-                }
-            }
+        if (raw < 0) {
+            wheel.afterClick(player, event);
             return;
         }
         var slot = menu.getSlot(raw);
-        if (slot.container == controls) {
+        if (slot == source || slot.container == padding) {
             event.setCancelled(true);
             return;
         }
+        wheel.afterClick(player, event);
+        if (event.isCancelled()) return;
         if (click == ClickType.DOUBLE_CLICK) {
             event.setCancelled(true);
             if (!slot.hasItem()) collect();
@@ -211,16 +203,16 @@ final class Station {
             if (slot.hasItem()) {
                 if (click == ClickType.SHIFT_LEFT && menu.getCarried().isEmpty()) session.moves().remember(raw, asBukkitMirror(slot.getItem()));
                 if (raw < top) withdraw(raw);
-                else deposit(slot.getContainerSlot());
+                else deposit(slot);
             } else if (click == ClickType.SHIFT_LEFT && previous != null && menu.getCarried().isEmpty()) {
                 var sample = asNMSCopy(previous);
                 if (raw >= top) {
-                    for (int i = 0; i < bag.getContainerSize(); i++) if (isSameItemSameComponents(sample, bag.getItem(i))) deposit(i);
+                    for (var from : storage) if (isSameItemSameComponents(sample, from.getItem())) deposit(from);
                 } else if (raw != result) {
                     for (int i = 0; i < top; i++) if (i != result && isSameItemSameComponents(sample, menu.getSlot(i).getItem())) withdraw(i);
                 }
             }
-        } else if (!menu.getCarried().isEmpty() && (raw >= top && !acceptsItem(menu.getCarried())
+        } else if (!menu.getCarried().isEmpty() && (slot.container == bag && !acceptsItem(menu.getCarried())
                 || raw < top && stove != null && gui.refusal(event.getCursor()) != null)) {
             event.setCancelled(true);
         }
@@ -230,28 +222,29 @@ final class Station {
         session.moves().reset();
         wheel.afterDrag(player);
         var item = asNMSCopy(e.getOldCursor());
-        if (!gui.valid(player, session) || e.getRawSlots().stream().anyMatch(raw -> raw < 0 || raw >= header
-                || !menu.getSlot(raw).mayPlace(item) || stove != null && gui.refusal(e.getOldCursor()) != null)) e.setCancelled(true);
+        if (!gui.valid(player, session) || e.getRawSlots().stream().anyMatch(raw -> raw < 0 || raw >= menu.slots.size()
+                || !menu.getSlot(raw).mayPlace(item) || raw < top && stove != null && gui.refusal(e.getOldCursor()) != null)) e.setCancelled(true);
     }
 
     private void collect() {
         var cursor = menu.getCarried();
         if (cursor.isEmpty()) return;
         for (int pass = 0; pass < 2; pass++) {
-            for (int i = 0; i < bag.getContainerSize() + top; i++) {
+            for (int i = 0; i < storage.size() + top; i++) {
                 int room = cursor.getMaxStackSize() - cursor.getCount();
                 if (room <= 0) return;
-                var stack = i < top ? menu.getSlot(i).getItem() : bag.getItem(i - top);
+                var slot = i < top ? menu.getSlot(i) : storage.get(i - top);
+                var stack = slot.getItem();
                 if (i == result || !isSameItemSameComponents(stack, cursor) || pass == 0 && stack.getCount() >= stack.getMaxStackSize()) continue;
-                var taken = i < top ? menu.getSlot(i).safeTake(room, room, owner) : bag.removeItem(i - top, room);
+                var taken = slot.safeTake(room, room, owner);
                 cursor.grow(taken.getCount());
             }
         }
         menu.broadcastCarriedItem();
     }
 
-    private void deposit(int index) {
-        var item = bag.getItem(index);
+    private void deposit(Slot from) {
+        var item = from.getItem();
         if (item.isEmpty()) return;
         int first = type == CRAFT ? 1 : 0;
         int end = type == CRAFT ? top : result;
@@ -266,7 +259,11 @@ final class Station {
                 if (slot.hasItem() != (pass == 0) || !slot.mayPlace(item)) continue;
                 int before = item.getCount();
                 slot.safeInsert(item);
-                if (item.getCount() != before) return;
+                if (item.getCount() != before) {
+                    if (item.isEmpty()) from.set(ItemStack.EMPTY);
+                    else from.setChanged();
+                    return;
+                }
             }
         }
     }

@@ -74,10 +74,6 @@ public final class BackpackGui implements Listener {
     }
 
     public boolean open(Player p, Target target) {
-        return open(p, target, 0);
-    }
-
-    boolean open(Player p, Target target, int row) {
         if (busy(p)) return true;
         ItemStack bag = read(p, target);
         Tier tier = BagStore.tierOf(bag);
@@ -104,7 +100,6 @@ public final class BackpackGui implements Listener {
         var window = new BagWindow<>(tier, contents);
         Inventory inv = Bukkit.createInventory(new BackpackHolder(), window.size(), title(tier, BackpackColors.read(bag)));
         var moves = new QuickMoves(window, inv, p.getInventory(), target.accessory() ? -1 : target.index());
-        window.restoreRow(row);
         Session session = new Session(target, BagStore.bagId(bag), inv, window, moves, new UpgradePanel(modules));
         header(session);
         render(session);
@@ -271,28 +266,6 @@ public final class BackpackGui implements Listener {
                 giveBack(p, persist(p, s).returned());
             }
         });
-    }
-
-    void back(Player p, Station station, int index) {
-        Bukkit.getScheduler().runTask(plugin, () -> {
-            var s = sessions.get(p.getUniqueId());
-            if (s == null || s.panel().station != station || p.getOpenInventory().getTopInventory() != station.inventory()) return;
-            p.closeInventory();
-            resume(p, s, index);
-        });
-    }
-
-    private void resume(Player p, Session s, int index) {
-        if (!p.isOnline() || p.isDead() || busy(p) || !allowed(p)
-                || !free(p)
-                || !s.bagId().equals(BagStore.bagId(read(p, s.target())))) return;
-        open(p, s.target(), s.window().row());
-        var next = sessions.get(p.getUniqueId());
-        if (next != null && index >= 0 && index < next.panel().modules.size()
-                && !QuickMoves.empty(next.panel().modules.get(index))) {
-            next.panel().select(index);
-            showPanel(p, next);
-        }
     }
 
     static ItemStack read(Player p, Target target) {
@@ -493,11 +466,8 @@ public final class BackpackGui implements Listener {
         sessions.remove(p.getUniqueId());
         giveBack(p, persist(p, session).returned());
         if (station != null && plugin.isEnabled()) {
-            boolean resume = e.getReason() == InventoryCloseEvent.Reason.PLAYER;
             Bukkit.getScheduler().runTask(plugin, () -> {
-                if (!p.isOnline() || busy(p)) return;
-                p.updateInventory();
-                if (resume) resume(p, session, -1);
+                if (p.isOnline() && !busy(p) && free(p)) p.updateInventory();
             });
         }
     }
