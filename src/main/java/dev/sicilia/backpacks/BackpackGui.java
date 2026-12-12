@@ -48,7 +48,7 @@ public final class BackpackGui implements Listener {
         }
     }
 
-    private record Session(Target target, String bagId, Inventory inventory) {
+    private record Session(Target target, String bagId, Inventory inventory, BagWindow<ItemStack> window) {
     }
 
     /** 写回结果：写回后的背包（来源不在时为 null）与没能存进去、要还给玩家的物品。 */
@@ -58,8 +58,11 @@ public final class BackpackGui implements Listener {
     private final Plugin plugin;
     private final Map<UUID, Session> sessions = new HashMap<>();
 
+    private final BundleScroll wheel;
+
     public BackpackGui(Plugin plugin) {
         this.plugin = plugin;
+        wheel = new BundleScroll(plugin);
     }
 
     public boolean open(Player p, int invSlot) {
@@ -67,6 +70,7 @@ public final class BackpackGui implements Listener {
     }
 
     public boolean open(Player p, Target target) {
+        if (sessions.containsKey(p.getUniqueId())) return true;
         ItemStack bag = read(p, target);
         Tier tier = BagStore.tierOf(bag);
         if (tier == null) {
@@ -83,23 +87,71 @@ public final class BackpackGui implements Listener {
         bag = BackpackColors.ensure(bag, tier);
         bag.editMeta(meta -> meta.lore(null));
         bag = BagStore.bindId(bag);
-        write(p, target, bag);
-
-        Inventory inv = Bukkit.createInventory(new BackpackHolder(), tier.rows * 9, title(tier, BackpackColors.read(bag)));
-        for (int i = 0; i < contents.size(); i++) {
-            if (contents.get(i) != null) {
-                inv.setItem(i, contents.get(i));
-            }
-        }
-
-        // 先开窗再登记：开窗会先关掉上一个窗口，旧会话要在那次关窗里按旧来源写回
-        p.openInventory(inv);
-        if (p.getOpenInventory().getTopInventory() != inv) {
+        if (!write(p, target, bag)) {
+            p.sendMessage(Component.text("背部背包暂时无法打开", NamedTextColor.RED));
             return true;
         }
-        sessions.put(p.getUniqueId(), new Session(target, BagStore.bagId(bag), inv));
-        Bukkit.getPluginManager().callEvent(new BackpackOpenEvent(p, tier.rows, target.accessory()));
+
+        var window = new BagWindow<>(tier, contents);
+        Inventory inv = Bukkit.createInventory(new BackpackHolder(), window.size(), title(tier, BackpackColors.read(bag)));
+        Session session = new Session(target, BagStore.bagId(bag), inv, window);
+        header(inv, window);
+        render(session);
+        if (window.scrollable()) wheel.begin(p, step -> scroll(p, session, step));
+        try {
+            if (p.openInventory(inv) == null || p.getOpenInventory().getTopInventory() != inv) return true;
+            sessions.put(p.getUniqueId(), session);
+        } finally {
+            if (sessions.get(p.getUniqueId()) != session) wheel.end(p.getUniqueId());
+        }
+        p.sendActionBar(Component.text(window.range(), NamedTextColor.GOLD));
+        Bukkit.getPluginManager().callEvent(new BackpackOpenEvent(p, tier.id, target.accessory()));
         return true;
+    }
+
+    private boolean textured() {
+        return plugin.getConfig().getBoolean("textured-window", true)
+                && Bukkit.getPluginManager().isPluginEnabled("CraftEngine");
+    }
+
+    private static ItemStack marker(Material type, String label, boolean invisible) {
+        ItemStack item = new ItemStack(type);
+        item.editMeta(meta -> {
+            meta.setMaxStackSize(1);
+            if (invisible) meta.setItemModel(org.bukkit.NamespacedKey.minecraft("air"));
+            if (label == null) meta.setHideTooltip(true);
+            else meta.displayName(Component.text(label, NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
+        });
+        return item;
+    }
+
+    private void header(Inventory inv, BagWindow<ItemStack> window) {
+        boolean skin = textured();
+        for (int raw = 0; raw < BagWindow.FIRST; raw++) {
+            if (raw < window.tier.upgradeSlots) {
+                inv.setItem(raw, marker(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "组件位 · 未安装", skin));
+            } else if (window.scrollable() && BundleScroll.control(raw)) {
+                String label = raw == BagWindow.UP ? "↑ 上一行" : "↓ 下一行";
+                inv.setItem(raw, marker(Material.BUNDLE, label + " · 滚轮或点击", skin));
+            } else {
+                inv.setItem(raw, marker(Material.GRAY_STAINED_GLASS_PANE, null, skin));
+            }
+        }
+    }
+
+    private static void render(Session session) {
+        BagWindow<ItemStack> window = session.window();
+        for (int raw = BagWindow.FIRST; raw < window.size(); raw++) {
+            int index = window.index(raw);
+            session.inventory().setItem(raw, index < 0 ? marker(Material.GRAY_STAINED_GLASS_PANE, null, false)
+                    : window.contents.get(index));
+        }
+    }
+
+    private void scroll(Player p, Session session, int step) {
+        if (sessions.get(p.getUniqueId()) != session || p.getOpenInventory().getTopInventory() != session.inventory()) return;
+        if (session.window().scroll(step, session.inventory()::getItem)) render(session);
+        p.sendActionBar(Component.text(session.window().range(), NamedTextColor.GOLD));
     }
 
     /** Each background layer (tools/backpack_gui.py) is 176 wide and advances 177 = width + 1. */
@@ -111,11 +163,10 @@ public final class BackpackGui implements Listener {
      * 没有 CraftEngine 或配置关闭贴图时只写档名。
      */
     Component title(Tier tier, int[] colors) {
-        if (!plugin.getConfig().getBoolean("textured-window", true)
-                || !Bukkit.getPluginManager().isPluginEnabled("CraftEngine")) {
+        if (!textured()) {
             return Component.text("[背包] " + tier.name, NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false);
         }
-        String image = "<image:siciliaitems:backpack_gui_r" + tier.rows + "_";
+        String image = "<image:siciliaitems:backpack_gui_r" + tier.id + "_";
         String back = "<shift:-" + LAYER_ADVANCE + ">";
         String mm = "<!italic><white><shift:-8>" + image + "base>"
                 + back + "<color:" + BackpackColors.hex(colors[0]) + ">" + image + "body>"
@@ -152,15 +203,16 @@ public final class BackpackGui implements Listener {
         return AccessoryBridge.equipped(p, target.index());
     }
 
-    private void write(Player p, Target target, ItemStack bag) {
+    private boolean write(Player p, Target target, ItemStack bag) {
         if (!target.accessory()) {
             p.getInventory().setItem(target.index(), bag);
-            return;
+            return true;
         }
-        AccessoryBridge.equip(p, target.index(), bag);
+        if (!AccessoryBridge.equip(p, target.index(), bag)) return false;
         if (plugin instanceof BackpacksPlugin backpacks) {
             backpacks.backDisplay().refresh(p);
         }
+        return true;
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -170,7 +222,16 @@ public final class BackpackGui implements Listener {
             return;
         }
         Session session = sessions.get(p.getUniqueId());
-        if (session != null && touchesSource(e, session.target())) {
+        int raw = e.getRawSlot();
+        if (session == null || session.inventory() != top || touchesSource(e, session.target())) {
+            e.setCancelled(true);
+            return;
+        }
+        if (raw >= 0 && raw < top.getSize() && session.window().index(raw) < 0) {
+            if (!e.isCancelled() && e.getClick() == ClickType.LEFT && session.window().scrollable()
+                    && BundleScroll.control(raw)) {
+                Bukkit.getScheduler().runTask(plugin, () -> scroll(p, session, raw == BagWindow.UP ? -1 : 1));
+            }
             e.setCancelled(true);
             return;
         }
@@ -236,12 +297,15 @@ public final class BackpackGui implements Listener {
         if (!(top.getHolder() instanceof BackpackHolder)) {
             return;
         }
+        Session session = sessions.get(e.getWhoClicked().getUniqueId());
         String refusal = refusal(e.getOldCursor());
-        if (refusal == null) {
-            return;
-        }
         for (int raw : e.getRawSlots()) {
-            if (raw < top.getSize()) {
+            if (raw >= top.getSize()) continue;
+            if (session == null || session.inventory() != top || session.window().index(raw) < 0) {
+                e.setCancelled(true);
+                return;
+            }
+            if (refusal != null) {
                 e.setCancelled(true);
                 e.getWhoClicked().sendMessage(Component.text(refusal, NamedTextColor.RED));
                 return;
@@ -293,6 +357,7 @@ public final class BackpackGui implements Listener {
 
     /** 插件停用（含关服，关服时插件先于踢人停用）前把所有开着的背包写回并关窗。 */
     public void closeAll() {
+        wheel.close();
         for (Map.Entry<UUID, Session> entry : new ArrayList<>(sessions.entrySet())) {
             Player p = Bukkit.getPlayer(entry.getKey());
             sessions.remove(entry.getKey());
@@ -309,16 +374,16 @@ public final class BackpackGui implements Listener {
      * 来源背包不在原位或内容无法保存时，整窗内容都交还。
      */
     private Outcome persist(Player p, Session session) {
+        wheel.end(p.getUniqueId());
         Inventory inv = session.inventory();
-        List<ItemStack> contents = new ArrayList<>();
+        session.window().capture(inv::getItem);
+        List<ItemStack> contents = session.window().contents;
         List<ItemStack> returned = new ArrayList<>();
-        for (int i = 0; i < inv.getSize(); i++) {
-            ItemStack item = inv.getItem(i);
+        for (int i = 0; i < contents.size(); i++) {
+            ItemStack item = contents.get(i);
             if (refusal(item) != null) {
                 returned.add(item);
-                contents.add(null);
-            } else {
-                contents.add(item);
+                contents.set(i, null);
             }
         }
         inv.clear();
@@ -327,7 +392,7 @@ public final class BackpackGui implements Listener {
         if (bag == null || !session.bagId().equals(BagStore.bagId(bag))) {
             plugin.getLogger().warning("背包窗口关闭时来源背包已不在原位：" + p.getName() + " " + session.bagId()
                     + "，内容退回玩家");
-            returned.addAll(contents);
+            for (ItemStack item : contents) if (item != null) returned.add(item);
             return new Outcome(null, returned);
         }
         ItemStack updated;
@@ -336,7 +401,7 @@ public final class BackpackGui implements Listener {
         } catch (BagStore.BagDataException e) {
             plugin.getLogger().log(Level.WARNING, "背包内容无法保存，内容退回玩家：" + p.getName() + " " + session.bagId(), e);
             updated = BagStore.store(bag, List.of());
-            returned.addAll(contents);
+            for (ItemStack item : contents) if (item != null) returned.add(item);
         }
         Tier tier = BagStore.tierOf(updated);
         if (tier != null) {

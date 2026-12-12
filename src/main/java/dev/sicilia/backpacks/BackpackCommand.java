@@ -136,7 +136,7 @@ public final class BackpackCommand implements CommandExecutor {
             meta.setMaxStackSize(1);
             item.setItemMeta(meta);
             NBT.modify(item, n -> {
-                n.setInteger(BagStore.T_TIER, tier.rows);
+                n.setInteger(BagStore.T_TIER, tier.id);
             });
         }
         item = BackpackColors.paint(item, tier, BackpackColors.DEFAULT);
@@ -147,7 +147,7 @@ public final class BackpackCommand implements CommandExecutor {
     private static final class CeItems {
         static ItemStack build(Tier tier) {
             var definition = net.momirealms.craftengine.bukkit.api.CraftEngineItems
-                    .byId("siciliaitems:backpack_tier" + tier.rows);
+                    .byId("siciliaitems:backpack_tier" + tier.id);
             return definition == null ? null : definition.buildBukkitItem();
         }
     }

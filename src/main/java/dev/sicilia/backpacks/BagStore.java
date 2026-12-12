@@ -107,7 +107,12 @@ public final class BagStore {
     /** 按容量展开的内容；数据损坏时抛 {@link BagDataException}。 */
     public static List<ItemStack> contents(ItemStack bag, int capacity) {
         ItemStack[] items = read(rawContents(bag));
-        List<ItemStack> out = new ArrayList<>();
+        for (int i = capacity; i < items.length; i++) {
+            if (items[i] != null && !items[i].getType().isAir()) {
+                throw new BagDataException("背包中有超出当前容量的物品", null);
+            }
+        }
+        List<ItemStack> out = new ArrayList<>(capacity);
         for (int i = 0; i < capacity; i++) {
             out.add(i < items.length && items[i] != null ? items[i] : null);
         }

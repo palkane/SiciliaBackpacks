@@ -24,7 +24,7 @@ public final class BackpackOpenEvent extends Event {
         return player;
     }
 
-    /** 档位 1..6（行数）。 */
+    /** 档位 1..6，与储物行数无关。 */
     public int getTier() {
         return tier;
     }

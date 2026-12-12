@@ -3,6 +3,7 @@ version: '${version}'
 main: dev.sicilia.backpacks.BackpacksPlugin
 api-version: '26.3'
 description: Six-tier travel backpacks with NBT storage, dyeing and raid exclusion
+depend: [packetevents]
 softdepend: [SiciliaAccessories, HMCCosmetics, CraftEngine, SiciliaWasteCity, LumaMenu]
 commands:
   backpack:

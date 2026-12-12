@@ -107,7 +107,7 @@ final class DyeSessions {
                 ItemStack bag = menu.bag(s.player, s.target);
                 Tier tier = BagStore.tierOf(bag);
                 menu.write(s.player, s.target, BackpackColors.paint(bag, tier, BackpackColors.DEFAULT));
-                Bukkit.getPluginManager().callEvent(new BackpackDyeEvent(s.player, tier.rows, -1));
+                Bukkit.getPluginManager().callEvent(new BackpackDyeEvent(s.player, tier.id, -1));
                 s.notice = "已全部恢复原色";
             }
             case "custom" -> {
@@ -147,7 +147,7 @@ final class DyeSessions {
         int[] colors = BackpackColors.read(bag);
         colors[s.zone] = rgb & 0xFFFFFF;
         menu.write(s.player, s.target, BackpackColors.paint(bag, tier, colors));
-        Bukkit.getPluginManager().callEvent(new BackpackDyeEvent(s.player, tier.rows, s.zone));
+        Bukkit.getPluginManager().callEvent(new BackpackDyeEvent(s.player, tier.id, s.zone));
     }
 
     private void refresh(Session s) {
@@ -168,7 +168,7 @@ final class DyeSessions {
         int[] colors = BackpackColors.read(bag);
         Map<String, String> v = new HashMap<>();
         v.put("tier-name", tier.name);
-        v.put("bag-model", "minecraft:siciliaitems/backpacks/tier" + tier.rows);
+        v.put("bag-model", "minecraft:siciliaitems/backpacks/tier" + tier.id);
         v.put("bag-tints", BackpackColors.hex(colors[0]) + "," + BackpackColors.hex(colors[1]) + ","
                 + BackpackColors.hex(colors[2]));
         v.put("zone", Integer.toString(s.zone));

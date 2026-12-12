@@ -40,11 +40,11 @@ public final class BackpackColors {
         int[] copy = colors.clone();
         NBT.modify(out, n -> {
             n.setIntArray(T_COLORS, copy);
-            n.setString(CE_ID, "siciliaitems:backpack_tier" + tier.rows);
+            n.setString(CE_ID, "siciliaitems:backpack_tier" + tier.id);
         });
         ItemMeta meta = out.getItemMeta();
         if (meta != null) {
-            meta.setItemModel(new NamespacedKey("minecraft", "siciliaitems/backpacks/tier" + tier.rows));
+            meta.setItemModel(new NamespacedKey("minecraft", "siciliaitems/backpacks/tier" + tier.id));
             CustomModelDataComponent cmd = meta.getCustomModelDataComponent();
             cmd.setColors(List.of(
                     Color.fromRGB(copy[0]),

@@ -3,7 +3,7 @@
 
 Usage: backpack_gui.py <CraftEngine resources dir> [preview dir]
 
-One set per tier (1..6 rows of 9). Every set is five full-window layers, drawn in this order by BackpackGui.title():
+One set per tier (one control row above three or five storage rows). Every set is five full-window layers, drawn in this order by BackpackGui.title():
   base    untinted: player-inventory panel, all slot pockets
   body    grayscale, tinted with the bag's body colour: the pack sides and bottom
   flap    grayscale, tinted with the flap colour: the top flap the title sits on
@@ -106,7 +106,35 @@ def draw(rows, tier):
     for col in range(9):
         slot(base, 7 + 18 * col, 18 * rows + 88)
     # Bag pockets.
-    for r in range(rows):
+    slots = (1, 1, 2, 3, 5, 7)[tier - 1]
+    metal = METALS[tier - 1]
+    for x in range(7, 169):
+        for y in range(17, 35):
+            web.putpixel((x, y), gray(158 if y in (17, 34) else 212))
+        if x % 4 < 2:
+            detail.putpixel((x, 26), STITCH)
+    for col in range(9):
+        if col >= slots and (tier < 3 or col < 7):
+            continue
+        x = 7 + col * 18
+        slot(detail, x, 17, POCKET_DARK, OUTLINE, shade(metal, 1.08))
+        if col < slots:
+            for i in range(3, 15, 3):
+                for k in (3, 14):
+                    detail.putpixel((x+i, 17+k), shade(metal, 0.86))
+                    detail.putpixel((x+k, 17+i), shade(metal, 0.86))
+            for d in range(-2, 3):
+                detail.putpixel((x+9+d, 26), STITCH)
+                detail.putpixel((x+9, 26+d), STITCH)
+        else:
+            for i in range(5):
+                y = 20 + i if col == 7 else 28 - i
+                for d in range(-i, i + 1):
+                    detail.putpixel((x+9+d, y), PANEL_LIGHT)
+            for y in range(21, 28):
+                for d in (-1, 0, 1):
+                    detail.putpixel((x+9+d, y), PANEL_LIGHT)
+    for r in range(1, rows):
         for col in range(9):
             slot(base, 7 + 18 * col, 17 + 18 * r, POCKET, POCKET_DARK, POCKET_LIGHT)
 
@@ -164,7 +192,6 @@ def draw(rows, tier):
     for x in range(1, W - 1):
         detail.putpixel((x, 17), SHADOW)
 
-    metal = METALS[tier - 1]
     # Side buckles halfway down the straps.
     mid = 17 + 9 * rows - 2
     for x0 in (1, 170):
@@ -245,22 +272,22 @@ def main():
            "images:"]
     sheets = []
     for tier in range(1, 7):
-        rows = tier
+        rows = 4 if tier == 1 else 6
         layers = draw(rows, tier)
         for name, img in layers.items():
-            img.save(tex / f"r{rows}_{name}.png")
-            yml += [f"  {PACK}:backpack_gui_r{rows}_{name}:",
+            img.save(tex / f"r{tier}_{name}.png")
+            yml += [f"  {PACK}:backpack_gui_r{tier}_{name}:",
                     f"    height: {height(rows)}",
                     f"    ascent: {ASCENT}",
                     f"    font: {FONT}",
-                    f"    file: minecraft:{TEXTURE_DIR}/r{rows}_{name}.png"]
+                    f"    file: minecraft:{TEXTURE_DIR}/r{tier}_{name}.png"]
         if preview_dir:
             sheets.append(preview(layers, rows, [(0x9C, 0x61, 0x34), (0xBB, 0x83, 0x50), (0x6F, 0x4B, 0x2D)], "背包名字"))
             sheets.append(preview(layers, rows, [(0x3B, 0x5D, 0x8C), (0x2E, 0x46, 0x6B), (0xC9, 0xA2, 0x3A)], "背包名字"))
     (root / "configuration/backpack_gui.yml").write_text("\n".join(yml) + "\n", encoding="utf-8")
     if preview_dir:
         preview_dir.mkdir(parents=True, exist_ok=True)
-        sheet = Image.new("RGBA", (2 * (W + 8), sum(height(r) + 8 for r in range(1, 7))), (60, 60, 60, 255))
+        sheet = Image.new("RGBA", (2 * (W + 8), sum(img.height + 8 for img in sheets[::2])), (60, 60, 60, 255))
         y = 0
         for i in range(0, len(sheets), 2):
             sheet.alpha_composite(sheets[i], (0, y))
