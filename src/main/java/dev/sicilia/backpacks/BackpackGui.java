@@ -105,7 +105,6 @@ public final class BackpackGui implements Listener {
         } finally {
             if (sessions.get(p.getUniqueId()) != session) wheel.end(p.getUniqueId());
         }
-        p.sendActionBar(Component.text(window.range(), NamedTextColor.GOLD));
         Bukkit.getPluginManager().callEvent(new BackpackOpenEvent(p, tier.id, target.accessory()));
         return true;
     }
@@ -133,7 +132,7 @@ public final class BackpackGui implements Listener {
                 inv.setItem(raw, marker(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "组件位 · 未安装", skin));
             } else if (window.scrollable() && BundleScroll.control(raw)) {
                 String label = raw == BagWindow.UP ? "↑ 上一行" : "↓ 下一行";
-                inv.setItem(raw, marker(Material.PAPER, label + " · 滚轮或点击", skin));
+                inv.setItem(raw, marker(Material.PAPER, label + " · 左击换行，持物右击切换拖分", skin));
             } else {
                 inv.setItem(raw, marker(Material.GRAY_STAINED_GLASS_PANE, null, skin));
             }
@@ -153,7 +152,6 @@ public final class BackpackGui implements Listener {
         if (sessions.get(p.getUniqueId()) != session || p.getOpenInventory().getTopInventory() != session.inventory()) return;
         session.moves().reset();
         if (session.window().scroll(step, session.inventory()::getItem)) render(session);
-        p.sendActionBar(Component.text(session.window().range(), NamedTextColor.GOLD));
     }
 
     /** Each background layer (tools/backpack_gui.py) is 176 wide and advances 177 = width + 1. */
@@ -234,7 +232,7 @@ public final class BackpackGui implements Listener {
             e.setCancelled(true);
             return;
         }
-        wheel.afterInteraction(p, raw, e.getClick() == ClickType.NUMBER_KEY || e.getClick() == ClickType.SWAP_OFFHAND);
+        wheel.afterClick(p, e);
         QuickMoves moves = session.moves();
         ItemStack previous = moves.consume(raw);
         if (e.isCancelled() || touchesSource(e, session.target())) {
@@ -341,7 +339,7 @@ public final class BackpackGui implements Listener {
         Session session = sessions.get(e.getWhoClicked().getUniqueId());
         if (session != null) {
             session.moves().reset();
-            if (e.getWhoClicked() instanceof Player p) wheel.afterInteraction(p, -1, false);
+            if (e.getWhoClicked() instanceof Player p) wheel.afterDrag(p);
         }
         String refusal = refusal(e.getOldCursor());
         for (int raw : e.getRawSlots()) {

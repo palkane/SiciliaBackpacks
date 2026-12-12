@@ -47,9 +47,4 @@ final class BagWindow<T> {
         row = next;
         return true;
     }
-
-    String range() {
-        return (row * 9 + 1) + "–" + Math.min(contents.size(), (row + tier.visibleRows()) * 9)
-                + " / " + contents.size();
-    }
 }

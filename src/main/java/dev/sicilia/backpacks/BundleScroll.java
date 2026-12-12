@@ -11,7 +11,6 @@ import com.github.retrooper.packetevents.protocol.component.builtin.item.BundleC
 import com.github.retrooper.packetevents.protocol.component.builtin.item.ItemModel;
 import com.github.retrooper.packetevents.protocol.component.builtin.item.ItemTooltipDisplay;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
-import com.github.retrooper.packetevents.protocol.item.type.ItemType;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.resources.ResourceLocation;
@@ -21,7 +20,6 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerOp
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetSlot;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerTags;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems;
-import io.github.retrooper.packetevents.util.SpigotConversionUtil;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -31,6 +29,8 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntConsumer;
 import org.bukkit.entity.Player;
+import org.bukkit.event.inventory.ClickType;
+import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.plugin.Plugin;
 
@@ -44,8 +44,8 @@ final class BundleScroll implements PacketListener, AutoCloseable {
         final Map<Integer, Integer> selected = new ConcurrentHashMap<>();
         volatile int window = -1;
         volatile int state;
-        volatile ItemType held;
-        boolean scheduled, swap;
+        volatile boolean dragMode;
+        boolean scheduled, refresh;
         long clicked;
 
         Track(Player player, Inventory inventory, List<Integer> types, IntConsumer scroll) {
@@ -99,28 +99,50 @@ final class BundleScroll implements PacketListener, AutoCloseable {
         return raw == BagWindow.UP || raw == BagWindow.DOWN;
     }
 
-    // An exact client-side prediction may suppress the server's slot update, including a newly emptied slot.
-    void afterInteraction(Player player, int raw, boolean swap) {
-        UUID id = player.getUniqueId();
-        Track track = active.get(id);
+    void afterClick(Player player, InventoryClickEvent event) {
+        Track track = active.get(player.getUniqueId());
         if (track == null) return;
-        if (track.top(raw)) {
+        int raw = event.getRawSlot();
+        if (control(raw) && event.getClick() == ClickType.RIGHT && !event.isCancelled()
+                && !QuickMoves.empty(event.getCursor())) {
+            track.dragMode = !track.dragMode;
+            track.refresh = true;
+        } else if (track.top(raw) && raw >= BagWindow.FIRST) {
             track.clicked |= 1L << raw;
-            track.swap |= swap;
-        }
+            track.refresh |= switch (event.getAction()) {
+                case PLACE_ALL, PLACE_SOME, PLACE_ONE, SWAP_WITH_CURSOR, HOTBAR_SWAP, HOTBAR_MOVE_AND_READD -> true;
+                default -> false;
+            };
+        } else if (!track.dragMode) return;
+        scheduleSync(track);
+    }
+
+    void afterDrag(Player player) {
+        Track track = active.get(player.getUniqueId());
+        if (track == null || !track.dragMode) return;
+        track.dragMode = false;
+        track.refresh = true;
+        scheduleSync(track);
+    }
+
+    // An exact client-side prediction may suppress the server's slot update, including a newly emptied slot.
+    private void scheduleSync(Track track) {
         if (track.scheduled) return;
         track.scheduled = true;
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             track.scheduled = false;
-            if (active.get(id) != track || player.getOpenInventory().getTopInventory() != track.inventory) return;
+            Player player = track.player;
+            if (active.get(player.getUniqueId()) != track || player.getOpenInventory().getTopInventory() != track.inventory) return;
             long clicked = track.clicked;
             track.clicked = 0;
-            var cursor = player.getItemOnCursor();
-            ItemType held = cursor.isEmpty() ? null : SpigotConversionUtil.fromBukkitItemMaterial(cursor.getType());
-            if (track.swap || held != track.held) {
-                track.swap = false;
+            if (track.dragMode && player.getItemOnCursor().isEmpty()) {
+                track.dragMode = false;
+                track.refresh = true;
+            }
+            if (track.refresh) {
+                track.refresh = false;
                 player.updateInventory();
-            } else if (held == null && track.window >= 0) {
+            } else if (!track.dragMode && track.window >= 0) {
                 while (clicked != 0) {
                     int slot = Long.numberOfTrailingZeros(clicked);
                     clicked &= clicked - 1;
@@ -133,12 +155,9 @@ final class BundleScroll implements PacketListener, AutoCloseable {
         });
     }
 
-    ItemStack decorate(ItemStack stack, int raw, ItemType held, PacketWrapper<?> packet) {
-        boolean blank = stack == null || stack.isEmpty();
-        // Quick craft requires real air or components identical to the carried stack.
-        if (held != null && raw >= BagWindow.FIRST && (blank || stack.getType() == held
-                || stack.hasComponent(ComponentTypes.BUNDLE_CONTENTS))) return stack;
-        if (blank) {
+    ItemStack decorate(ItemStack stack, int raw, boolean dragMode, PacketWrapper<?> packet) {
+        if (dragMode && raw >= BagWindow.FIRST) return stack;
+        if (stack == null || stack.isEmpty()) {
             return ItemStack.builder().type(ItemTypes.PAPER).amount(1).wrapper(packet)
                     .component(ComponentTypes.ITEM_MODEL, air).component(ComponentTypes.BUNDLE_CONTENTS, probe)
                     .component(ComponentTypes.TOOLTIP_DISPLAY, invisible).build();
@@ -169,7 +188,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
     }
 
     private ItemStack project(Track track, int raw, ItemStack item, PacketWrapper<?> packet) {
-        var icon = decorate(item, raw, track.held, packet);
+        var icon = decorate(item, raw, track.dragMode, packet);
         if (icon == item) track.selected.remove(raw);
         else track.selected.put(raw, -1);
         return icon;
@@ -195,7 +214,6 @@ final class BundleScroll implements PacketListener, AutoCloseable {
             var packet = new WrapperPlayServerWindowItems(event);
             if (track.window < 0 || track.window != packet.getWindowId() || packet.getItems().size() < track.size) return;
             track.state = packet.getStateId();
-            track.held = packet.getCarriedItem().filter(item -> !item.isEmpty()).map(ItemStack::getType).orElse(null);
             var items = new ArrayList<>(packet.getItems());
             for (int raw = 0; raw < track.size; raw++) items.set(raw, project(track, raw, items.get(raw), packet));
             packet.setItems(items);
