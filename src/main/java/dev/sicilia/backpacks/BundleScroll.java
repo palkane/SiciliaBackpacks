@@ -8,15 +8,22 @@ import com.github.retrooper.packetevents.event.PacketReceiveEvent;
 import com.github.retrooper.packetevents.event.PacketSendEvent;
 import com.github.retrooper.packetevents.protocol.component.ComponentTypes;
 import com.github.retrooper.packetevents.protocol.component.builtin.item.BundleContents;
+import com.github.retrooper.packetevents.protocol.component.builtin.item.ItemModel;
 import com.github.retrooper.packetevents.protocol.component.builtin.item.ItemTooltipDisplay;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
+import com.github.retrooper.packetevents.protocol.item.type.ItemType;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
+import com.github.retrooper.packetevents.resources.ResourceLocation;
+import com.github.retrooper.packetevents.wrapper.PacketWrapper;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientSelectBundleItem;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerOpenWindow;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetSlot;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerTags;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems;
+import io.github.retrooper.packetevents.util.SpigotConversionUtil;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,49 +31,147 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntConsumer;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.plugin.Plugin;
 
 final class BundleScroll implements PacketListener, AutoCloseable {
     private static final class Track {
+        final Player player;
+        final Inventory inventory;
+        final int size;
+        final List<Integer> types;
         final IntConsumer scroll;
         final Map<Integer, Integer> selected = new ConcurrentHashMap<>();
         volatile int window = -1;
+        volatile int state;
+        volatile ItemType held;
+        boolean scheduled, swap;
+        long clicked;
 
-        Track(IntConsumer scroll) {
+        Track(Player player, Inventory inventory, List<Integer> types, IntConsumer scroll) {
+            this.player = player;
+            this.inventory = inventory;
+            this.size = inventory.getSize();
+            this.types = types;
             this.scroll = scroll;
+        }
+
+        boolean top(int raw) {
+            return raw >= 0 && raw < size;
         }
     }
 
     private final Plugin plugin;
+    private final ScrollTags tags = new ScrollTags();
     private final Map<UUID, Track> active = new ConcurrentHashMap<>();
     private final PacketListenerCommon listener;
+    private final BundleContents probe = new BundleContents(List.of(
+            ItemStack.builder().type(ItemTypes.PAPER).build(),
+            ItemStack.builder().type(ItemTypes.STONE).build(),
+            ItemStack.builder().type(ItemTypes.COBBLESTONE).build()));
+    private final ItemModel air = new ItemModel(new ResourceLocation("minecraft", "air"));
+    private final ItemTooltipDisplay invisible = new ItemTooltipDisplay(true, Set.of(ComponentTypes.BUNDLE_CONTENTS));
+    private final ItemTooltipDisplay normal = new ItemTooltipDisplay(false, Set.of(ComponentTypes.BUNDLE_CONTENTS));
 
     BundleScroll(Plugin plugin) {
         this.plugin = plugin;
         listener = PacketEvents.getAPI().getEventManager().registerListener(this, PacketListenerPriority.HIGH);
     }
 
-    void begin(Player player, IntConsumer scroll) {
-        active.put(player.getUniqueId(), new Track(scroll));
+    void begin(Player player, Inventory inventory, IntConsumer scroll) {
+        var user = PacketEvents.getAPI().getPlayerManager().getUser(player);
+        if (user == null) return;
+        var track = new Track(player, inventory, tags.itemIds(user.getClientVersion()), scroll);
+        tags.send(player, true);
+        active.put(player.getUniqueId(), track);
+    }
+
+    void invalidateTags() {
+        tags.invalidate();
     }
 
     void end(UUID player) {
-        active.remove(player);
+        Track track = active.remove(player);
+        if (track != null) tags.send(track.player, false);
     }
 
     static boolean control(int raw) {
         return raw == BagWindow.UP || raw == BagWindow.DOWN;
     }
 
-    private static ItemStack decorate(ItemStack stack) {
-        if (stack == null || stack.getType() != ItemTypes.BUNDLE) return stack;
-        ItemStack icon = stack.copy();
-        icon.setComponent(ComponentTypes.BUNDLE_CONTENTS, new BundleContents(List.of(
-                ItemStack.builder().type(ItemTypes.PAPER).build(),
-                ItemStack.builder().type(ItemTypes.STONE).build(),
-                ItemStack.builder().type(ItemTypes.COBBLESTONE).build())));
-        icon.setComponent(ComponentTypes.TOOLTIP_DISPLAY,
-                new ItemTooltipDisplay(false, Set.of(ComponentTypes.BUNDLE_CONTENTS)));
+    // An exact client-side prediction may suppress the server's slot update, including a newly emptied slot.
+    void afterInteraction(Player player, int raw, boolean swap) {
+        UUID id = player.getUniqueId();
+        Track track = active.get(id);
+        if (track == null) return;
+        if (track.top(raw)) {
+            track.clicked |= 1L << raw;
+            track.swap |= swap;
+        }
+        if (track.scheduled) return;
+        track.scheduled = true;
+        plugin.getServer().getScheduler().runTask(plugin, () -> {
+            track.scheduled = false;
+            if (active.get(id) != track || player.getOpenInventory().getTopInventory() != track.inventory) return;
+            long clicked = track.clicked;
+            track.clicked = 0;
+            var cursor = player.getItemOnCursor();
+            ItemType held = cursor.isEmpty() ? null : SpigotConversionUtil.fromBukkitItemMaterial(cursor.getType());
+            if (track.swap || held != track.held) {
+                track.swap = false;
+                player.updateInventory();
+            } else if (held == null && track.window >= 0) {
+                while (clicked != 0) {
+                    int slot = Long.numberOfTrailingZeros(clicked);
+                    clicked &= clicked - 1;
+                    if (QuickMoves.empty(track.inventory.getItem(slot))) {
+                        PacketEvents.getAPI().getPlayerManager().sendPacket(player,
+                                new WrapperPlayServerSetSlot(track.window, track.state, slot, ItemStack.EMPTY));
+                    }
+                }
+            }
+        });
+    }
+
+    ItemStack decorate(ItemStack stack, int raw, ItemType held, PacketWrapper<?> packet) {
+        boolean blank = stack == null || stack.isEmpty();
+        // Quick craft requires real air or components identical to the carried stack.
+        if (held != null && raw >= BagWindow.FIRST && (blank || stack.getType() == held
+                || stack.hasComponent(ComponentTypes.BUNDLE_CONTENTS))) return stack;
+        if (blank) {
+            return ItemStack.builder().type(ItemTypes.PAPER).amount(1).wrapper(packet)
+                    .component(ComponentTypes.ITEM_MODEL, air).component(ComponentTypes.BUNDLE_CONTENTS, probe)
+                    .component(ComponentTypes.TOOLTIP_DISPLAY, invisible).build();
+        }
+        ItemStack icon = stack.hasComponent(ComponentTypes.BUNDLE_CONTENTS) ? bundleIcon(stack) : stack.copy();
+        icon.setComponent(ComponentTypes.BUNDLE_CONTENTS, probe);
+        var display = stack.getComponentOr(ComponentTypes.TOOLTIP_DISPLAY, null);
+        if (display == null || display.getHiddenComponents().isEmpty()) {
+            icon.setComponent(ComponentTypes.TOOLTIP_DISPLAY, display != null && display.isHideTooltip() ? invisible : normal);
+        } else {
+            var hidden = new HashSet<>(display.getHiddenComponents());
+            hidden.add(ComponentTypes.BUNDLE_CONTENTS);
+            icon.setComponent(ComponentTypes.TOOLTIP_DISPLAY, new ItemTooltipDisplay(display.isHideTooltip(), hidden));
+        }
+        return icon;
+    }
+
+    // A real BundleItem would predict extraction of a probe on right-click and draw a false capacity bar.
+    private static ItemStack bundleIcon(ItemStack stack) {
+        var icon = ItemStack.builder().type(ItemTypes.PAPER).amount(stack.getAmount())
+                .version(stack.getVersion()).registryHolder(stack.getRegistryHolder()).build();
+        icon.getComponents().getPatches().putAll(stack.getComponents().getPatches());
+        icon.setComponent(ComponentTypes.ITEM_MODEL, stack.getComponentOr(ComponentTypes.ITEM_MODEL,
+                new ItemModel(stack.getType().getName())));
+        stack.getComponent(ComponentTypes.ITEM_NAME).ifPresent(name -> icon.setComponent(ComponentTypes.ITEM_NAME, name));
+        icon.setComponent(ComponentTypes.MAX_STACK_SIZE, stack.getMaxStackSize());
+        return icon;
+    }
+
+    private ItemStack project(Track track, int raw, ItemStack item, PacketWrapper<?> packet) {
+        var icon = decorate(item, raw, track.held, packet);
+        if (icon == item) track.selected.remove(raw);
+        else track.selected.put(raw, -1);
         return icon;
     }
 
@@ -74,26 +179,36 @@ final class BundleScroll implements PacketListener, AutoCloseable {
     public void onPacketSend(PacketSendEvent event) {
         var type = event.getPacketType();
         if (event.isCancelled() || active.isEmpty() || (type != PacketType.Play.Server.OPEN_WINDOW
-                && type != PacketType.Play.Server.WINDOW_ITEMS && type != PacketType.Play.Server.SET_SLOT)) return;
+                && type != PacketType.Play.Server.WINDOW_ITEMS && type != PacketType.Play.Server.SET_SLOT
+                && type != PacketType.Play.Server.TAGS)) return;
         Player player = event.getPlayer();
         Track track = player == null ? null : active.get(player.getUniqueId());
         if (track == null) return;
-        if (type == PacketType.Play.Server.OPEN_WINDOW) {
-            track.window = new WrapperPlayServerOpenWindow(event).getContainerId();
-            track.selected.clear();
+        if (type == PacketType.Play.Server.TAGS) {
+            var packet = new WrapperPlayServerTags(event);
+            if (!packet.getTagMap().containsKey(ScrollTags.ITEMS)) return;
+            packet.setTagMap(ScrollTags.expand(packet.getTagMap(), track.types));
+            event.markForReEncode(true);
+        } else if (type == PacketType.Play.Server.OPEN_WINDOW) {
+            if (track.window == -1) track.window = new WrapperPlayServerOpenWindow(event).getContainerId();
         } else if (type == PacketType.Play.Server.WINDOW_ITEMS) {
             var packet = new WrapperPlayServerWindowItems(event);
-            if (track.window < 0 || track.window != packet.getWindowId() || packet.getItems().size() < 54) return;
+            if (track.window < 0 || track.window != packet.getWindowId() || packet.getItems().size() < track.size) return;
+            track.state = packet.getStateId();
+            track.held = packet.getCarriedItem().filter(item -> !item.isEmpty()).map(ItemStack::getType).orElse(null);
             var items = new ArrayList<>(packet.getItems());
-            for (int raw = BagWindow.UP; raw <= BagWindow.DOWN; raw++) items.set(raw, decorate(items.get(raw)));
+            for (int raw = 0; raw < track.size; raw++) items.set(raw, project(track, raw, items.get(raw), packet));
             packet.setItems(items);
-            track.selected.clear();
             event.markForReEncode(true);
         } else {
             var packet = new WrapperPlayServerSetSlot(event);
-            if (track.window < 0 || track.window != packet.getWindowId() || !control(packet.getSlot())) return;
-            packet.setItem(decorate(packet.getItem()));
-            track.selected.remove(packet.getSlot());
+            if (track.window < 0 || track.window != packet.getWindowId()) return;
+            track.state = packet.getStateId();
+            int raw = packet.getSlot();
+            if (!track.top(raw)) return;
+            var icon = project(track, raw, packet.getItem(), packet);
+            if (icon == packet.getItem()) return;
+            packet.setItem(icon);
             event.markForReEncode(true);
         }
     }
@@ -112,13 +227,13 @@ final class BundleScroll implements PacketListener, AutoCloseable {
         if (track == null || track.window < 0) return;
         var packet = new WrapperPlayClientSelectBundleItem(event);
         int raw = packet.getSlotId();
-        if (!control(raw)) return;
-        event.setCancelled(true);
+        if (!track.top(raw)) return;
         int next = packet.getSelectedItemIndex();
-        if (next == -1) track.selected.remove(raw);
-        if (next < 0 || next > 2) return;
-        Integer previous = track.selected.put(raw, next);
-        int step = direction(previous == null ? -1 : previous, next);
+        if (next < -1 || next > 2) return;
+        Integer previous = track.selected.replace(raw, next);
+        if (previous == null) return;
+        event.setCancelled(true);
+        int step = direction(previous, next);
         if (step == 0) return;
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             if (active.get(player.getUniqueId()) == track) track.scroll.accept(step);
@@ -127,7 +242,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
 
     @Override
     public void close() {
-        active.clear();
+        active.keySet().forEach(this::end);
         PacketEvents.getAPI().getEventManager().unregisterListener(listener);
     }
 }

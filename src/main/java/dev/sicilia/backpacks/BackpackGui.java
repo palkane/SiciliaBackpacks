@@ -98,8 +98,8 @@ public final class BackpackGui implements Listener {
         Session session = new Session(target, BagStore.bagId(bag), inv, window, moves);
         header(inv, window);
         render(session);
-        if (window.scrollable()) wheel.begin(p, step -> scroll(p, session, step));
         try {
+            if (window.scrollable()) wheel.begin(p, inv, step -> scroll(p, session, step));
             if (p.openInventory(inv) == null || p.getOpenInventory().getTopInventory() != inv) return true;
             sessions.put(p.getUniqueId(), session);
         } finally {
@@ -133,7 +133,7 @@ public final class BackpackGui implements Listener {
                 inv.setItem(raw, marker(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "组件位 · 未安装", skin));
             } else if (window.scrollable() && BundleScroll.control(raw)) {
                 String label = raw == BagWindow.UP ? "↑ 上一行" : "↓ 下一行";
-                inv.setItem(raw, marker(Material.BUNDLE, label + " · 滚轮或点击", skin));
+                inv.setItem(raw, marker(Material.PAPER, label + " · 滚轮或点击", skin));
             } else {
                 inv.setItem(raw, marker(Material.GRAY_STAINED_GLASS_PANE, null, skin));
             }
@@ -217,6 +217,11 @@ public final class BackpackGui implements Listener {
         return true;
     }
 
+    @EventHandler
+    public void onReload(io.papermc.paper.event.server.ServerResourcesReloadedEvent event) {
+        wheel.invalidateTags();
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onClick(InventoryClickEvent e) {
         Inventory top = e.getView().getTopInventory();
@@ -229,6 +234,7 @@ public final class BackpackGui implements Listener {
             e.setCancelled(true);
             return;
         }
+        wheel.afterInteraction(p, raw, e.getClick() == ClickType.NUMBER_KEY || e.getClick() == ClickType.SWAP_OFFHAND);
         QuickMoves moves = session.moves();
         ItemStack previous = moves.consume(raw);
         if (e.isCancelled() || touchesSource(e, session.target())) {
@@ -333,7 +339,10 @@ public final class BackpackGui implements Listener {
             return;
         }
         Session session = sessions.get(e.getWhoClicked().getUniqueId());
-        if (session != null) session.moves().reset();
+        if (session != null) {
+            session.moves().reset();
+            if (e.getWhoClicked() instanceof Player p) wheel.afterInteraction(p, -1, false);
+        }
         String refusal = refusal(e.getOldCursor());
         for (int raw : e.getRawSlots()) {
             if (raw >= top.getSize()) continue;
