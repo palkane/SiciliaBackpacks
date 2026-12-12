@@ -69,10 +69,13 @@ public final class BagStore {
         }
         try (BukkitObjectInputStream in = new BukkitObjectInputStream(new ByteArrayInputStream(data))) {
             int n = in.readInt();
+            if (n < 0 || n > 120) throw new IOException("背包格数异常");
             ItemStack[] out = new ItemStack[n];
             for (int i = 0; i < n; i++) {
                 if (in.readBoolean()) {
-                    byte[] buf = new byte[in.readInt()];
+                    int length = in.readInt();
+                    if (length <= 0 || length > data.length) throw new IOException("物品长度异常");
+                    byte[] buf = new byte[length];
                     in.readFully(buf);
                     out[i] = ItemStack.deserializeBytes(buf);
                 }
@@ -130,6 +133,32 @@ public final class BagStore {
         return 0;
     }
 
+    private static final String MODULES = "sicilia_backpack_modules";
+
+    static byte[] moduleData(ItemStack bag) {
+        return NBT.get(bag, n -> n.hasTag(MODULES) ? n.getByteArray(MODULES) : new byte[0]);
+    }
+
+    static List<ItemStack> modules(byte[] data, Tier tier) {
+        ItemStack[] items = read(data);
+        if (items.length > tier.upgradeSlots) throw new BagDataException("拓展超过槽位上限", null);
+        var result = new ArrayList<>(java.util.Arrays.asList(items));
+        while (result.size() < tier.upgradeSlots) result.add(null);
+        Upgrade.validate(result);
+        return result;
+    }
+
+    static ItemStack withModules(ItemStack bag, List<ItemStack> modules) {
+        Upgrade.validate(modules);
+        byte[] data = modules.stream().allMatch(QuickMoves::empty) ? null : write(modules);
+        var out = bag.clone();
+        NBT.modify(out, (Consumer<ReadWriteItemNBT>) n -> {
+            if (data == null) n.removeKey(MODULES);
+            else n.setByteArray(MODULES, data);
+        });
+        return out;
+    }
+
     private static byte[] rawContents(ItemStack bag) {
         if (bag == null || bag.getType().isAir()) {
             return new byte[0];
@@ -153,9 +182,10 @@ public final class BagStore {
         return out;
     }
 
-    /** 把旧背包的身份、内容和染色带到升级后的新背包上。 */
+    /** 把旧背包的身份、内容、拓展和染色带到升级后的新背包上。 */
     public static ItemStack carryOver(ItemStack from, ItemStack to) {
         byte[] data = rawContents(from);
+        byte[] modules = moduleData(from);
         String id = bagId(from);
         int[] colors = NBT.get(from, n -> n.hasTag(BackpackColors.T_COLORS) ? n.getIntArray(BackpackColors.T_COLORS) : null);
         ItemStack out = to.clone();
@@ -163,6 +193,7 @@ public final class BagStore {
             if (data.length > 0) {
                 n.setByteArray(T_ITEMS, data);
             }
+            if (modules.length > 0) n.setByteArray(MODULES, modules);
             if (!id.isEmpty()) {
                 n.setString(T_ID, id);
             }
@@ -180,6 +211,7 @@ public final class BagStore {
         NBT.modify(out, (Consumer<ReadWriteItemNBT>) n -> {
             n.removeKey(T_ITEMS);
             n.removeKey(T_ID);
+            n.removeKey(MODULES);
         });
         out.editMeta(meta -> meta.lore(null));
         return out;

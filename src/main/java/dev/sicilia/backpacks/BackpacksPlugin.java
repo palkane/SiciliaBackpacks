@@ -13,6 +13,11 @@ public final class BackpacksPlugin extends JavaPlugin {
     private SwapListener swapListener;
     private DyeMenu dyeMenu;
     private BackDisplay backDisplay;
+    private UpgradeEffects effects;
+
+    UpgradeEffects effects() {
+        return effects;
+    }
 
     @Override
     public void onEnable() {
@@ -41,6 +46,8 @@ public final class BackpacksPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(dyeMenu, this);
 
         backDisplay = new BackDisplay(this);
+        effects = new UpgradeEffects(this);
+        getServer().getPluginManager().registerEvents(effects, this);
 
         var cmd = getCommand("backpack");
         if (cmd != null) {
@@ -54,6 +61,7 @@ public final class BackpacksPlugin extends JavaPlugin {
     @Override
     public void onDisable() {
         if (dyeMenu != null) dyeMenu.closeAll();
+        if (effects != null) effects.stop();
         if (gui != null) gui.closeAll();
         if (backDisplay != null) backDisplay.shutdown();
         getLogger().info("SiciliaBackpacks disabled");

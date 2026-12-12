@@ -48,7 +48,7 @@ public final class BackpackGui implements Listener {
         }
     }
 
-    private record Session(Target target, String bagId, Inventory inventory, BagWindow<ItemStack> window, QuickMoves moves) {
+    record Session(Target target, String bagId, Inventory inventory, BagWindow<ItemStack> window, QuickMoves moves, UpgradePanel panel) {
     }
 
     /** 写回结果：写回后的背包（来源不在时为 null）与没能存进去、要还给玩家的物品。 */
@@ -69,16 +69,25 @@ public final class BackpackGui implements Listener {
         return open(p, Target.inventory(invSlot));
     }
 
+    boolean busy(Player player) {
+        return sessions.containsKey(player.getUniqueId());
+    }
+
     public boolean open(Player p, Target target) {
-        if (sessions.containsKey(p.getUniqueId())) return true;
+        return open(p, target, 0);
+    }
+
+    boolean open(Player p, Target target, int row) {
+        if (busy(p)) return true;
         ItemStack bag = read(p, target);
         Tier tier = BagStore.tierOf(bag);
         if (tier == null) {
             return false;
         }
-        List<ItemStack> contents;
+        List<ItemStack> contents, modules;
         try {
             contents = BagStore.contents(bag, tier.capacity());
+            modules = BagStore.modules(BagStore.moduleData(bag), tier);
         } catch (BagStore.BagDataException e) {
             plugin.getLogger().log(Level.WARNING, "背包内容损坏，拒绝打开：" + p.getName() + " " + BagStore.bagId(bag), e);
             p.sendMessage(Component.text("这个背包的数据无法读取，请联系管理员", NamedTextColor.RED));
@@ -95,8 +104,9 @@ public final class BackpackGui implements Listener {
         var window = new BagWindow<>(tier, contents);
         Inventory inv = Bukkit.createInventory(new BackpackHolder(), window.size(), title(tier, BackpackColors.read(bag)));
         var moves = new QuickMoves(window, inv, p.getInventory(), target.accessory() ? -1 : target.index());
-        Session session = new Session(target, BagStore.bagId(bag), inv, window, moves);
-        header(inv, window);
+        window.restoreRow(row);
+        Session session = new Session(target, BagStore.bagId(bag), inv, window, moves, new UpgradePanel(modules));
+        header(session);
         render(session);
         try {
             if (window.scrollable()) wheel.begin(p, inv, step -> scroll(p, session, step));
@@ -125,11 +135,14 @@ public final class BackpackGui implements Listener {
         return item;
     }
 
-    private void header(Inventory inv, BagWindow<ItemStack> window) {
+    private void header(Session session) {
+        var inv = session.inventory();
+        var window = session.window();
         boolean skin = textured();
         for (int raw = 0; raw < BagWindow.FIRST; raw++) {
             if (raw < window.tier.upgradeSlots) {
-                inv.setItem(raw, marker(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "组件位 · 未安装", skin));
+                ItemStack icon = session.panel().icon(raw);
+                inv.setItem(raw, icon != null ? icon : marker(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "左键安装拓展", skin));
             } else if (window.scrollable() && BundleScroll.control(raw)) {
                 String label = raw == BagWindow.UP ? "↑ 上一行" : "↓ 下一行";
                 inv.setItem(raw, marker(Material.PAPER, label + " · 左击换行，持物右击切换拖分", skin));
@@ -150,6 +163,7 @@ public final class BackpackGui implements Listener {
 
     private void scroll(Player p, Session session, int step) {
         if (sessions.get(p.getUniqueId()) != session || p.getOpenInventory().getTopInventory() != session.inventory()) return;
+        if (session.panel().active()) return;
         session.moves().reset();
         if (session.window().scroll(step, session.inventory()::getItem)) render(session);
     }
@@ -196,7 +210,27 @@ public final class BackpackGui implements Listener {
         return open(p, Target.accessory(index));
     }
 
-    private ItemStack read(Player p, Target target) {
+    private boolean allowed(Player player) {
+        return !RaidGuard.inRaid(player) && RaidGuard.worldAllowed(player, ((BackpacksPlugin) plugin).allowedWorlds());
+    }
+
+    private void panelClick(Player player, Session session, InventoryClickEvent event) {
+        event.setCancelled(true);
+        var panel = session.panel();
+        if (!allowed(player) || !session.bagId().equals(BagStore.bagId(read(player, session.target())))) return;
+        if (panel.active()) {
+            panel.click((BackpacksPlugin) plugin, player, session, event);
+        } else {
+            panel.slot(player, event);
+        }
+        if (panel.active()) panel.draw(session);
+        else {
+            header(session);
+            render(session);
+        }
+    }
+
+    static ItemStack read(Player p, Target target) {
         if (!target.accessory()) {
             return target.index() < 0 ? null : p.getInventory().getItem(target.index());
         }
@@ -232,6 +266,16 @@ public final class BackpackGui implements Listener {
             e.setCancelled(true);
             return;
         }
+        if (session.panel().active() || (raw >= 0 && raw < session.window().tier.upgradeSlots)) {
+            if (e.isCancelled() || touchesSource(e, session.target())) {
+                e.setCancelled(true);
+            } else {
+                session.moves().reset();
+                if (!session.panel().active()) session.window().capture(top::getItem);
+                panelClick(p, session, e);
+            }
+            return;
+        }
         wheel.afterClick(p, e);
         QuickMoves moves = session.moves();
         ItemStack previous = moves.consume(raw);
@@ -250,14 +294,16 @@ public final class BackpackGui implements Listener {
         if (raw < 0) return;
         if (e.getClick() == ClickType.DOUBLE_CLICK) {
             ItemStack cursor = e.getCursor();
-            if (session.window().scrollable() && QuickMoves.empty(e.getCurrentItem()) && !QuickMoves.empty(cursor)) {
-                e.setCancelled(true);
+            e.setCancelled(true);
+            if (QuickMoves.empty(e.getCurrentItem()) && !QuickMoves.empty(cursor)) {
                 ItemStack result = moves.collect(cursor);
                 if (result != cursor) p.setItemOnCursor(result);
             }
             return;
         }
-        String refusal = refusal(movedIntoTop(e, p, top));
+        ItemStack incoming = movedIntoTop(e, p, top);
+        String refusal = refusal(incoming);
+        if (refusal == null && !Upgrade.accepts(session.panel().modules, incoming)) refusal = "过滤器未放行这件物品";
         if (refusal != null) {
             e.setCancelled(true);
             p.sendMessage(Component.text(refusal, NamedTextColor.RED));
@@ -269,7 +315,7 @@ public final class BackpackGui implements Listener {
         if (QuickMoves.empty(item)) {
             if (previous != null && e.getClick() == ClickType.SHIFT_LEFT && QuickMoves.empty(e.getCursor())) {
                 e.setCancelled(true);
-                moves.moveMatching(previous, intoBag);
+                if (!intoBag || Upgrade.accepts(session.panel().modules, previous)) moves.moveMatching(previous, intoBag);
             }
             return;
         }
@@ -337,14 +383,21 @@ public final class BackpackGui implements Listener {
             return;
         }
         Session session = sessions.get(e.getWhoClicked().getUniqueId());
-        if (session != null) {
-            session.moves().reset();
-            if (e.getWhoClicked() instanceof Player p) wheel.afterDrag(p);
+        if (session == null || session.panel().active()) {
+            e.setCancelled(true);
+            return;
         }
+        if (!Upgrade.accepts(session.panel().modules, e.getOldCursor())
+                && e.getRawSlots().stream().anyMatch(slot -> slot < top.getSize())) {
+            e.setCancelled(true);
+            return;
+        }
+        session.moves().reset();
+        if (e.getWhoClicked() instanceof Player p) wheel.afterDrag(p);
         String refusal = refusal(e.getOldCursor());
         for (int raw : e.getRawSlots()) {
             if (raw >= top.getSize()) continue;
-            if (session == null || session.inventory() != top || session.window().index(raw) < 0) {
+            if (session.inventory() != top || session.window().index(raw) < 0) {
                 e.setCancelled(true);
                 return;
             }
@@ -419,7 +472,8 @@ public final class BackpackGui implements Listener {
     private Outcome persist(Player p, Session session) {
         wheel.end(p.getUniqueId());
         Inventory inv = session.inventory();
-        session.window().capture(inv::getItem);
+        if (!session.panel().active()) session.window().capture(inv::getItem);
+        List<ItemStack> modules = session.panel().modules;
         List<ItemStack> contents = session.window().contents;
         List<ItemStack> returned = new ArrayList<>();
         for (int i = 0; i < contents.size(); i++) {
@@ -436,15 +490,18 @@ public final class BackpackGui implements Listener {
             plugin.getLogger().warning("背包窗口关闭时来源背包已不在原位：" + p.getName() + " " + session.bagId()
                     + "，内容退回玩家");
             for (ItemStack item : contents) if (item != null) returned.add(item);
+            for (ItemStack item : modules) if (item != null) returned.add(item);
             return new Outcome(null, returned);
         }
         ItemStack updated;
         try {
-            updated = BagStore.store(bag, contents);
+            UpgradeInventory.compactIfEnabled(modules, contents);
+            updated = BagStore.withModules(BagStore.store(bag, contents), modules);
         } catch (BagStore.BagDataException e) {
             plugin.getLogger().log(Level.WARNING, "背包内容无法保存，内容退回玩家：" + p.getName() + " " + session.bagId(), e);
-            updated = BagStore.store(bag, List.of());
+            updated = BagStore.withModules(BagStore.store(bag, List.of()), List.of());
             for (ItemStack item : contents) if (item != null) returned.add(item);
+            for (ItemStack item : modules) if (item != null) returned.add(item);
         }
         Tier tier = BagStore.tierOf(updated);
         if (tier != null) {
