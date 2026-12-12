@@ -28,6 +28,11 @@ final class BagWindow<T> {
         return raw >= FIRST && raw < size() && index < contents.size() ? index : -1;
     }
 
+    int raw(int index) {
+        int raw = FIRST + index - row * 9;
+        return raw >= FIRST && raw < size() && index < contents.size() ? raw : -1;
+    }
+
     void capture(IntFunction<T> readSlot) {
         for (int raw = FIRST; raw < size(); raw++) {
             int index = index(raw);

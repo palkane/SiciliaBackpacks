@@ -48,7 +48,7 @@ public final class BackpackGui implements Listener {
         }
     }
 
-    private record Session(Target target, String bagId, Inventory inventory, BagWindow<ItemStack> window) {
+    private record Session(Target target, String bagId, Inventory inventory, BagWindow<ItemStack> window, QuickMoves moves) {
     }
 
     /** 写回结果：写回后的背包（来源不在时为 null）与没能存进去、要还给玩家的物品。 */
@@ -94,7 +94,8 @@ public final class BackpackGui implements Listener {
 
         var window = new BagWindow<>(tier, contents);
         Inventory inv = Bukkit.createInventory(new BackpackHolder(), window.size(), title(tier, BackpackColors.read(bag)));
-        Session session = new Session(target, BagStore.bagId(bag), inv, window);
+        var moves = new QuickMoves(window, inv, p.getInventory(), target.accessory() ? -1 : target.index());
+        Session session = new Session(target, BagStore.bagId(bag), inv, window, moves);
         header(inv, window);
         render(session);
         if (window.scrollable()) wheel.begin(p, step -> scroll(p, session, step));
@@ -150,6 +151,7 @@ public final class BackpackGui implements Listener {
 
     private void scroll(Player p, Session session, int step) {
         if (sessions.get(p.getUniqueId()) != session || p.getOpenInventory().getTopInventory() != session.inventory()) return;
+        session.moves().reset();
         if (session.window().scroll(step, session.inventory()::getItem)) render(session);
         p.sendActionBar(Component.text(session.window().range(), NamedTextColor.GOLD));
     }
@@ -215,7 +217,7 @@ public final class BackpackGui implements Listener {
         return true;
     }
 
-    @EventHandler(priority = EventPriority.HIGH)
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void onClick(InventoryClickEvent e) {
         Inventory top = e.getView().getTopInventory();
         if (!(top.getHolder() instanceof BackpackHolder) || !(e.getWhoClicked() instanceof Player p)) {
@@ -223,22 +225,55 @@ public final class BackpackGui implements Listener {
         }
         Session session = sessions.get(p.getUniqueId());
         int raw = e.getRawSlot();
-        if (session == null || session.inventory() != top || touchesSource(e, session.target())) {
+        if (session == null || session.inventory() != top) {
+            e.setCancelled(true);
+            return;
+        }
+        QuickMoves moves = session.moves();
+        ItemStack previous = moves.consume(raw);
+        if (e.isCancelled() || touchesSource(e, session.target())) {
             e.setCancelled(true);
             return;
         }
         if (raw >= 0 && raw < top.getSize() && session.window().index(raw) < 0) {
-            if (!e.isCancelled() && e.getClick() == ClickType.LEFT && session.window().scrollable()
+            if (e.getClick() == ClickType.LEFT && session.window().scrollable()
                     && BundleScroll.control(raw)) {
                 Bukkit.getScheduler().runTask(plugin, () -> scroll(p, session, raw == BagWindow.UP ? -1 : 1));
             }
             e.setCancelled(true);
             return;
         }
+        if (raw < 0) return;
+        if (e.getClick() == ClickType.DOUBLE_CLICK) {
+            ItemStack cursor = e.getCursor();
+            if (session.window().scrollable() && QuickMoves.empty(e.getCurrentItem()) && !QuickMoves.empty(cursor)) {
+                e.setCancelled(true);
+                ItemStack result = moves.collect(cursor);
+                if (result != cursor) p.setItemOnCursor(result);
+            }
+            return;
+        }
         String refusal = refusal(movedIntoTop(e, p, top));
         if (refusal != null) {
             e.setCancelled(true);
             p.sendMessage(Component.text(refusal, NamedTextColor.RED));
+            return;
+        }
+        if (e.getClick() != ClickType.SHIFT_LEFT && e.getClick() != ClickType.SHIFT_RIGHT) return;
+        boolean intoBag = raw >= top.getSize();
+        ItemStack item = e.getCurrentItem();
+        if (QuickMoves.empty(item)) {
+            if (previous != null && e.getClick() == ClickType.SHIFT_LEFT && QuickMoves.empty(e.getCursor())) {
+                e.setCancelled(true);
+                moves.moveMatching(previous, intoBag);
+            }
+            return;
+        }
+        if (e.getAction() != InventoryAction.MOVE_TO_OTHER_INVENTORY) return;
+        if (e.getClick() == ClickType.SHIFT_LEFT && QuickMoves.empty(e.getCursor())) moves.remember(raw, item);
+        if (intoBag && session.window().scrollable()) {
+            e.setCancelled(true);
+            moves.deposit(e.getSlot(), item);
         }
     }
 
@@ -298,6 +333,7 @@ public final class BackpackGui implements Listener {
             return;
         }
         Session session = sessions.get(e.getWhoClicked().getUniqueId());
+        if (session != null) session.moves().reset();
         String refusal = refusal(e.getOldCursor());
         for (int raw : e.getRawSlots()) {
             if (raw >= top.getSize()) continue;
