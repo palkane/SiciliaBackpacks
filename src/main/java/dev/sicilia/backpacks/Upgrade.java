@@ -20,9 +20,9 @@ enum Upgrade {
     COMPACT("自动压缩", "九份金属、宝石或煤等压成一块"),
     VOID("虚空", "销毁指定的普通掉落物，不清理存货"),
     CRAFT("工作台", "展开随身工作台"),
-    FURNACE("熔炉", "用包内的煤或木炭烧制选定原料"),
-    BLAST("高炉", "用包内的煤或木炭冶炼选定矿物"),
-    SMOKE("烟熏炉", "用包内的煤或木炭熏制选定食材"),
+    FURNACE("熔炉", "展开随身熔炉"),
+    BLAST("高炉", "展开随身高炉"),
+    SMOKE("烟熏炉", "展开随身烟熏炉"),
     CUTTER("切石机", "展开随身切石机"),
     ANVIL("铁砧", "展开随身铁砧"),
     XP("经验储存", "按经验点存取"),
@@ -97,6 +97,10 @@ enum Upgrade {
             case VOID, DEPOSIT, RESTOCK, FURNACE, SMOKE, BLAST -> false;
             default -> true;
         } : get(module, "switch") == 1;
+    }
+
+    boolean station() {
+        return furnace() || this == CRAFT || this == CUTTER || this == ANVIL;
     }
 
     boolean furnace() {

@@ -63,7 +63,7 @@ public final class BagStore {
         return out;
     }
 
-    private static ItemStack[] read(byte[] data) {
+    static ItemStack[] read(byte[] data) {
         if (data == null || data.length == 0) {
             return new ItemStack[0];
         }
@@ -86,7 +86,7 @@ public final class BagStore {
         }
     }
 
-    private static byte[] write(List<ItemStack> items) {
+    static byte[] write(List<ItemStack> items) {
         try (ByteArrayOutputStream bos = new ByteArrayOutputStream();
              BukkitObjectOutputStream out = new BukkitObjectOutputStream(bos)) {
             out.writeInt(items.size());

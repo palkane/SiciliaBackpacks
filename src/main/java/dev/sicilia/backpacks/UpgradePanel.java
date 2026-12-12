@@ -17,11 +17,22 @@ import static dev.sicilia.backpacks.Upgrade.*;
 
 final class UpgradePanel {
     final List<ItemStack> modules;
+    final List<ItemStack> returned = new java.util.ArrayList<>();
+    Station station;
     private int selected = -1;
     private int page;
 
     UpgradePanel(List<ItemStack> modules) {
         this.modules = modules;
+    }
+
+    void select(int index) {
+        selected = index;
+        page = 0;
+    }
+
+    int selected() {
+        return selected;
     }
 
     boolean active() {
@@ -40,13 +51,11 @@ final class UpgradePanel {
         return display;
     }
 
-    void slot(Player p, InventoryClickEvent e) {
-        int raw = e.getRawSlot();
+    void slot(Player p, InventoryClickEvent e, int raw) {
         var cursor = e.getCursor();
         var current = modules.get(raw);
         if (e.getClick() == ClickType.RIGHT && !empty(current) && empty(cursor)) {
-            selected = raw;
-            page = 0;
+            select(raw);
         } else if (e.getClick() == ClickType.LEFT) {
             if (empty(cursor) && !empty(current)) {
                 modules.set(raw, null);
@@ -77,7 +86,7 @@ final class UpgradePanel {
     private static boolean samples(Upgrade type) {
         return switch (type) {
             case FILTER, VOID, PICKUP, MAGNET, FEED, REFILL, DEPOSIT, RESTOCK -> true;
-            default -> type.furnace();
+            default -> false;
         };
     }
 
@@ -95,8 +104,8 @@ final class UpgradePanel {
         title.editMeta(meta -> meta.lore(List.of(text(type.hint))));
         inv.setItem(4, title);
         if (samples(type)) {
-            boolean only = type == VOID || type == DEPOSIT || type == RESTOCK || type.furnace();
-            for (int i = 0; i < (type.furnace() ? 1 : 9); i++) {
+            boolean only = type == VOID || type == DEPOSIT || type == RESTOCK;
+            for (int i = 0; i < 9; i++) {
                 String id = sample(m, i);
                 Material mat = id.startsWith("minecraft:") ? Material.matchMaterial(id) : null;
                 if (id.isEmpty()) button(inv, 18 + i, Material.LIGHT_GRAY_STAINED_GLASS_PANE,
@@ -107,12 +116,7 @@ final class UpgradePanel {
             else button(inv, 11, Material.HOPPER, "只处理样本", type == VOID ? "只销毁无特殊数据的普通物品" : "未设置样本时不工作");
         }
         switch (type) {
-            case CRAFT, CUTTER, ANVIL, SLEEP -> button(inv, 13, switch (type) {
-                case CRAFT -> Material.CRAFTING_TABLE;
-                case CUTTER -> Material.STONECUTTER;
-                case ANVIL -> Material.ANVIL;
-                default -> Material.RED_BED;
-            }, type.hint);
+            case SLEEP -> button(inv, 13, Material.RED_BED, type.hint);
             case XP -> {
                 button(inv, 13, Material.EXPERIENCE_BOTTLE, "已存 " + get(m, "xp") + " 点");
                 button(inv, 11, Material.LIME_DYE, "存入 100 点", "右键存入全部");
@@ -138,7 +142,6 @@ final class UpgradePanel {
                 if (type == MAGNET) button(inv, 15, Material.COMPASS, "范围：" + (3 + get(m, "radius")) + " 格 · 点击调整");
                 if (type == FEED) button(inv, 15, Material.BREAD, "饥饿值不高于 " + (10 + get(m, "food")) + " 时进食 · 点击调整");
                 if (type == RESTOCK) button(inv, 15, Material.CHEST, "每种样本补到一组");
-                if (type.furnace()) button(inv, 15, Material.COAL, "剩余燃料：" + get(m, "heat") + " 刻", "关闭背包后运行，产物进入背包");
             }
         }
     }
@@ -158,28 +161,23 @@ final class UpgradePanel {
             if (raw >= s.inventory().getSize()) {
                 var item = e.getCurrentItem();
                 if (empty(item) || plugin.gui().refusal(item) != null || matches(m, item)) return;
-                if ((type == VOID || type.furnace()) && !plain(item)) {
+                if (type == VOID && !plain(item)) {
                     p.sendMessage("这里只接受普通物品作为样本");
                     return;
                 }
-                if (type.furnace() && !plugin.effects().canCook(type, item)) {
-                    p.sendMessage("这种原料不能在这里烧制");
-                    return;
-                }
-                for (int i = 0; i < 9; i++) if (type.furnace() || sample(m, i).isEmpty()) {
+                for (int i = 0; i < 9; i++) if (sample(m, i).isEmpty()) {
                     sample(m, i, identity(item));
-                    if (type.furnace()) put(m, "due", 0);
                     break;
                 }
                 return;
             }
             if (raw >= 18 && raw < 27) sample(m, raw - 18, "");
-            if (raw == 11 && type != VOID && type != DEPOSIT && type != RESTOCK && !type.furnace())
+            if (raw == 11 && type != VOID && type != DEPOSIT && type != RESTOCK)
                 put(m, "allow", 1 - get(m, "allow"));
         }
         switch (type) {
-            case CRAFT, CUTTER, ANVIL, SLEEP -> {
-                if (raw == 13) plugin.effects().openStation(p, s, type);
+            case SLEEP -> {
+                if (raw == 13) plugin.effects().sleep(p, s);
             }
             case XP -> {
                 if (raw == 11 || raw == 15) UpgradeInventory.experience(p, m, raw == 11, e.isRightClick());

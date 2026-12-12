@@ -38,7 +38,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
     private static final class Track {
         final Player player;
         final Inventory inventory;
-        final int size;
+        final int first, size, header;
         final List<Integer> types;
         final IntConsumer scroll;
         final Map<Integer, Integer> selected = new ConcurrentHashMap<>();
@@ -48,16 +48,22 @@ final class BundleScroll implements PacketListener, AutoCloseable {
         boolean scheduled, refresh;
         long clicked;
 
-        Track(Player player, Inventory inventory, List<Integer> types, IntConsumer scroll) {
+        Track(Player player, Inventory inventory, List<Integer> types, IntConsumer scroll, int offset) {
             this.player = player;
             this.inventory = inventory;
-            this.size = inventory.getSize();
+            first = offset;
+            size = first == 0 ? inventory.getSize() : first + 36;
+            header = first == 0 ? 0 : first + 27;
             this.types = types;
             this.scroll = scroll;
         }
 
-        boolean top(int raw) {
-            return raw >= 0 && raw < size;
+        boolean tracked(int raw) {
+            return raw >= first && raw < size;
+        }
+
+        boolean storage(int raw) {
+            return tracked(raw) && (raw < header || raw >= header + 9);
         }
     }
 
@@ -79,9 +85,13 @@ final class BundleScroll implements PacketListener, AutoCloseable {
     }
 
     void begin(Player player, Inventory inventory, IntConsumer scroll) {
+        begin(player, inventory, scroll, 0);
+    }
+
+    void begin(Player player, Inventory inventory, IntConsumer scroll, int offset) {
         var user = PacketEvents.getAPI().getPlayerManager().getUser(player);
         if (user == null) return;
-        var track = new Track(player, inventory, tags.itemIds(user.getClientVersion()), scroll);
+        var track = new Track(player, inventory, tags.itemIds(user.getClientVersion()), scroll, offset);
         tags.send(player, true);
         active.put(player.getUniqueId(), track);
     }
@@ -103,11 +113,11 @@ final class BundleScroll implements PacketListener, AutoCloseable {
         Track track = active.get(player.getUniqueId());
         if (track == null) return;
         int raw = event.getRawSlot();
-        if (control(raw) && event.getClick() == ClickType.RIGHT && !event.isCancelled()
+        if (control(raw - track.header) && event.getClick() == ClickType.RIGHT && !event.isCancelled()
                 && !QuickMoves.empty(event.getCursor())) {
             track.dragMode = !track.dragMode;
             track.refresh = true;
-        } else if (track.top(raw) && raw >= BagWindow.FIRST) {
+        } else if (track.storage(raw)) {
             track.clicked |= 1L << raw;
             track.refresh |= switch (event.getAction()) {
                 case PLACE_ALL, PLACE_SOME, PLACE_ONE, SWAP_WITH_CURSOR, HOTBAR_SWAP, HOTBAR_MOVE_AND_READD -> true;
@@ -146,7 +156,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
                 while (clicked != 0) {
                     int slot = Long.numberOfTrailingZeros(clicked);
                     clicked &= clicked - 1;
-                    if (QuickMoves.empty(track.inventory.getItem(slot))) {
+                    if (QuickMoves.empty(player.getOpenInventory().getItem(slot))) {
                         PacketEvents.getAPI().getPlayerManager().sendPacket(player,
                                 new WrapperPlayServerSetSlot(track.window, track.state, slot, ItemStack.EMPTY));
                     }
@@ -156,7 +166,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
     }
 
     ItemStack decorate(ItemStack stack, int raw, boolean dragMode, PacketWrapper<?> packet) {
-        if (dragMode && raw >= BagWindow.FIRST) return stack;
+        if (dragMode) return stack;
         if (stack == null || stack.isEmpty()) {
             return ItemStack.builder().type(ItemTypes.PAPER).amount(1).wrapper(packet)
                     .component(ComponentTypes.ITEM_MODEL, air).component(ComponentTypes.BUNDLE_CONTENTS, probe)
@@ -188,7 +198,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
     }
 
     private ItemStack project(Track track, int raw, ItemStack item, PacketWrapper<?> packet) {
-        var icon = decorate(item, raw, track.dragMode, packet);
+        var icon = decorate(item, raw, track.dragMode && track.storage(raw), packet);
         if (icon == item) track.selected.remove(raw);
         else track.selected.put(raw, -1);
         return icon;
@@ -215,7 +225,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
             if (track.window < 0 || track.window != packet.getWindowId() || packet.getItems().size() < track.size) return;
             track.state = packet.getStateId();
             var items = new ArrayList<>(packet.getItems());
-            for (int raw = 0; raw < track.size; raw++) items.set(raw, project(track, raw, items.get(raw), packet));
+            for (int raw = track.first; raw < track.size; raw++) items.set(raw, project(track, raw, items.get(raw), packet));
             packet.setItems(items);
             event.markForReEncode(true);
         } else {
@@ -223,7 +233,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
             if (track.window < 0 || track.window != packet.getWindowId()) return;
             track.state = packet.getStateId();
             int raw = packet.getSlot();
-            if (!track.top(raw)) return;
+            if (!track.tracked(raw)) return;
             var icon = project(track, raw, packet.getItem(), packet);
             if (icon == packet.getItem()) return;
             packet.setItem(icon);
@@ -245,7 +255,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
         if (track == null || track.window < 0) return;
         var packet = new WrapperPlayClientSelectBundleItem(event);
         int raw = packet.getSlotId();
-        if (!track.top(raw)) return;
+        if (!track.tracked(raw)) return;
         int next = packet.getSelectedItemIndex();
         if (next < -1 || next > 2) return;
         Integer previous = track.selected.replace(raw, next);

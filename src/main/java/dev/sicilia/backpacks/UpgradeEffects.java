@@ -1,7 +1,6 @@
 package dev.sicilia.backpacks;
 
 import io.papermc.paper.datacomponent.DataComponentTypes;
-import io.papermc.paper.event.server.ServerResourcesReloadedEvent;
 import java.util.*;
 import org.bukkit.*;
 import org.bukkit.block.Barrel;
@@ -25,12 +24,9 @@ final class UpgradeEffects implements Listener {
     private final Map<UUID, Loadout> cache = new HashMap<>();
     private final Map<UUID, Sound> songs = new HashMap<>();
     private final Map<UUID, Idle> idle = new HashMap<>();
-    private record Idle(ItemStack bag, int food, int due, int retry) {}
-    private final Map<UUID, Return> returns = new HashMap<>();
+    private record Idle(ItemStack bag, int food, int retry) {}
     private final Set<UUID> writing = new HashSet<>();
-    private final Stove stove = new Stove();
     private final SleepingBags sleeping = new SleepingBags();
-    private record Return(Inventory station, BackpackGui.Target target, String id, int row) {}
     private record Loadout(byte[] data, Tier tier, List<ItemStack> list, Map<Upgrade, ItemStack> enabled) {}
 
     UpgradeEffects(BackpacksPlugin plugin) {
@@ -270,46 +266,20 @@ final class UpgradeEffects implements Listener {
                 var a = access(p);
                 if (a == null) continue;
                 if (a.module(MAGNET) != null) magnet(a, a.module(MAGNET));
-                int due = 0;
-                for (int i = 0; i < Stove.TYPES.size(); i++) {
-                    var m = a.module(Stove.TYPES.get(i));
-                    if (m != null && stove.ready(m)) due |= 1 << i;
-                }
                 var feed = a.module(FEED);
                 boolean hungry = feed != null && p.getFoodLevel() <= 10 + get(feed, "food");
-                if (!hungry && due == 0) continue;
+                if (!hungry) continue;
                 UUID id = p.getUniqueId();
                 var last = idle.get(id);
                 int now = Bukkit.getCurrentTick();
                 if (last != null && now - last.retry < 0 && last.food == p.getFoodLevel()
-                        && due == last.due && last.bag.equals(a.bag)) continue;
+                        && last.bag.equals(a.bag)) continue;
                 idle.remove(id);
-                if (hungry && feed(a, feed)) continue;
-                List<ItemStack> updates = null;
-                for (int i = 0; i < Stove.TYPES.size(); i++) {
-                    if ((due & (1 << i)) == 0) continue;
-                    var type = Stove.TYPES.get(i);
-                    var m = a.module(type);
-                    var copy = m.clone();
-                    if (!stove.cook(type, copy, a.items())) continue;
-                    if (updates == null) updates = new ArrayList<>(a.loadout.list);
-                    updates.set(a.loadout.list.indexOf(m), copy);
-                }
-                if (updates != null) a.save(updates);
-                else idle.put(id, new Idle(a.bag, p.getFoodLevel(), due, now + 100));
+                if (!feed(a, feed)) idle.put(id, new Idle(a.bag, p.getFoodLevel(), now + 100));
             } catch (BagStore.BagDataException ex) {
                 plugin.getLogger().warning(p.getName() + " 的背包拓展无法读取：" + ex.getMessage());
             }
         }
-    }
-
-    boolean canCook(Upgrade type, ItemStack stack) {
-        return stove.recipe(type, stack) != null;
-    }
-
-    @EventHandler
-    public void reload(ServerResourcesReloadedEvent event) {
-        stove.invalidate();
     }
 
     void play(Player p, ItemStack disc) {
@@ -323,42 +293,19 @@ final class UpgradeEffects implements Listener {
         p.playSound(p, sound, SoundCategory.RECORDS, 1, 1);
     }
 
-    void openStation(Player p, BackpackGui.Session s, Upgrade type) {
+    void sleep(Player p, BackpackGui.Session s) {
         Bukkit.getScheduler().runTask(plugin, () -> {
             if (!allowed(p) || p.getOpenInventory().getTopInventory() != s.inventory()
                     || !s.panel().active() || !s.bagId().equals(BagStore.bagId(BackpackGui.read(p, s.target())))) return;
             p.closeInventory();
             if (!s.bagId().equals(BagStore.bagId(BackpackGui.read(p, s.target())))) return;
-            if (type == SLEEP) {
-                sleeping.enter(p);
-                return;
-            }
-            var view = switch (type) {
-                case CRAFT -> p.openWorkbench(null, true);
-                case ANVIL -> p.openAnvil(null, true);
-                case CUTTER -> p.openStonecutter(null, true);
-                default -> null;
-            };
-            if (view != null) returns.put(p.getUniqueId(), new Return(view.getTopInventory(), s.target(), s.bagId(), s.window().row()));
-        });
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void closed(InventoryCloseEvent event) {
-        if (!(event.getPlayer() instanceof Player p)) return;
-        var resume = returns.remove(p.getUniqueId());
-        if (resume == null || event.getInventory() != resume.station || event.getReason() != InventoryCloseEvent.Reason.PLAYER) return;
-        Bukkit.getScheduler().runTask(plugin, () -> {
-            if (allowed(p) && p.getOpenInventory().getType() == InventoryType.CRAFTING
-                    && resume.id.equals(BagStore.bagId(BackpackGui.read(p, resume.target))))
-                plugin.gui().open(p, resume.target, resume.row);
+            sleeping.enter(p);
         });
     }
 
     @EventHandler
     public void quit(PlayerQuitEvent event) {
         UUID id = event.getPlayer().getUniqueId();
-        returns.remove(id);
         songs.remove(id);
         cache.remove(id);
         idle.remove(id);

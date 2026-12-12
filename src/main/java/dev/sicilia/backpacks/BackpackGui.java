@@ -124,7 +124,7 @@ public final class BackpackGui implements Listener {
                 && Bukkit.getPluginManager().isPluginEnabled("CraftEngine");
     }
 
-    private static ItemStack marker(Material type, String label, boolean invisible) {
+    static ItemStack marker(Material type, String label, boolean invisible) {
         ItemStack item = new ItemStack(type);
         item.editMeta(meta -> {
             meta.setMaxStackSize(1);
@@ -139,17 +139,19 @@ public final class BackpackGui implements Listener {
         var inv = session.inventory();
         var window = session.window();
         boolean skin = textured();
-        for (int raw = 0; raw < BagWindow.FIRST; raw++) {
-            if (raw < window.tier.upgradeSlots) {
-                ItemStack icon = session.panel().icon(raw);
-                inv.setItem(raw, icon != null ? icon : marker(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "左键安装拓展", skin));
-            } else if (window.scrollable() && BundleScroll.control(raw)) {
-                String label = raw == BagWindow.UP ? "↑ 上一行" : "↓ 下一行";
-                inv.setItem(raw, marker(Material.PAPER, label + " · 左击换行，持物右击切换拖分", skin));
-            } else {
-                inv.setItem(raw, marker(Material.GRAY_STAINED_GLASS_PANE, null, skin));
-            }
+        for (int raw = 0; raw < BagWindow.FIRST; raw++) inv.setItem(raw, headerItem(session, raw, skin, window.scrollable()));
+    }
+
+    ItemStack headerItem(Session session, int raw, boolean skin, boolean scrollable) {
+        if (raw < session.window().tier.upgradeSlots) {
+            ItemStack icon = session.panel().icon(raw);
+            return icon != null ? icon : marker(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "左键安装拓展", skin);
         }
+        if (scrollable && BundleScroll.control(raw)) {
+            String label = raw == BagWindow.UP ? "↑ 上一行" : "↓ 下一行";
+            return marker(Material.PAPER, label + " · 左击换行，持物右击切换拖分", skin);
+        }
+        return marker(Material.GRAY_STAINED_GLASS_PANE, null, skin);
     }
 
     private static void render(Session session) {
@@ -221,12 +223,75 @@ public final class BackpackGui implements Listener {
         if (panel.active()) {
             panel.click((BackpacksPlugin) plugin, player, session, event);
         } else {
-            panel.slot(player, event);
+            panel.slot(player, event, event.getRawSlot());
         }
-        if (panel.active()) panel.draw(session);
+        if (panel.active()) showPanel(player, session);
         else {
             header(session);
             render(session);
+        }
+    }
+
+    boolean valid(Player p, Session s) {
+        return sessions.get(p.getUniqueId()) == s && p.isOnline() && !p.isDead() && allowed(p)
+                && s.bagId().equals(BagStore.bagId(read(p, s.target())));
+    }
+
+    private static boolean free(Player p) {
+        return switch (p.getOpenInventory().getType()) {
+            case CRAFTING, CREATIVE -> true;
+            default -> false;
+        };
+    }
+
+    private void showPanel(Player p, Session s) {
+        var panel = s.panel();
+        int index = panel.selected();
+        if (!Upgrade.of(panel.modules.get(index)).station()) {
+            panel.draw(s);
+            return;
+        }
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (!valid(p, s) || panel.station != null || panel.selected() != index
+                    || p.getOpenInventory().getTopInventory() != s.inventory()) return;
+            try {
+                var station = new Station(this, s, p, wheel);
+                panel.station = station;
+                wheel.end(p.getUniqueId());
+                p.closeInventory();
+                if (valid(p, s) && free(p)
+                        && station.open((BackpacksPlugin) plugin)) return;
+            } catch (RuntimeException | LinkageError ex) {
+                plugin.getLogger().log(Level.SEVERE, "无法打开背包工作站：" + p.getName(), ex);
+                p.sendMessage("工作站暂时无法打开");
+            }
+            panel.station = null;
+            if (sessions.remove(p.getUniqueId(), s)) {
+                if (p.getOpenInventory().getTopInventory() == s.inventory()) p.closeInventory();
+                giveBack(p, persist(p, s).returned());
+            }
+        });
+    }
+
+    void back(Player p, Station station, int index) {
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            var s = sessions.get(p.getUniqueId());
+            if (s == null || s.panel().station != station || p.getOpenInventory().getTopInventory() != station.inventory()) return;
+            p.closeInventory();
+            resume(p, s, index);
+        });
+    }
+
+    private void resume(Player p, Session s, int index) {
+        if (!p.isOnline() || p.isDead() || busy(p) || !allowed(p)
+                || !free(p)
+                || !s.bagId().equals(BagStore.bagId(read(p, s.target())))) return;
+        open(p, s.target(), s.window().row());
+        var next = sessions.get(p.getUniqueId());
+        if (next != null && index >= 0 && index < next.panel().modules.size()
+                && !QuickMoves.empty(next.panel().modules.get(index))) {
+            next.panel().select(index);
+            showPanel(p, next);
         }
     }
 
@@ -257,12 +322,19 @@ public final class BackpackGui implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onClick(InventoryClickEvent e) {
         Inventory top = e.getView().getTopInventory();
-        if (!(top.getHolder() instanceof BackpackHolder) || !(e.getWhoClicked() instanceof Player p)) {
+        if (!(e.getWhoClicked() instanceof Player p)) return;
+        Session session = sessions.get(p.getUniqueId());
+        if (session != null && session.panel().station != null && top == session.panel().station.inventory()) {
+            session.panel().station.click(e);
             return;
         }
-        Session session = sessions.get(p.getUniqueId());
+        if (!(top.getHolder() instanceof BackpackHolder)) return;
         int raw = e.getRawSlot();
         if (session == null || session.inventory() != top) {
+            e.setCancelled(true);
+            return;
+        }
+        if (session.panel().active() && Upgrade.of(session.panel().modules.get(session.panel().selected())).station()) {
             e.setCancelled(true);
             return;
         }
@@ -379,10 +451,12 @@ public final class BackpackGui implements Listener {
     @EventHandler(priority = EventPriority.HIGH)
     public void onDrag(InventoryDragEvent e) {
         Inventory top = e.getView().getTopInventory();
-        if (!(top.getHolder() instanceof BackpackHolder)) {
+        Session session = sessions.get(e.getWhoClicked().getUniqueId());
+        if (session != null && session.panel().station != null && top == session.panel().station.inventory()) {
+            session.panel().station.drag(e);
             return;
         }
-        Session session = sessions.get(e.getWhoClicked().getUniqueId());
+        if (!(top.getHolder() instanceof BackpackHolder)) return;
         if (session == null || session.panel().active()) {
             e.setCancelled(true);
             return;
@@ -411,15 +485,21 @@ public final class BackpackGui implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onClose(InventoryCloseEvent e) {
-        if (!(e.getInventory().getHolder() instanceof BackpackHolder) || !(e.getPlayer() instanceof Player p)) {
-            return;
-        }
+        if (!(e.getPlayer() instanceof Player p)) return;
         Session session = sessions.get(p.getUniqueId());
-        if (session == null || session.inventory() != e.getInventory()) {
-            return;
-        }
+        if (session == null) return;
+        var station = session.panel().station;
+        if (e.getInventory() != (station == null ? session.inventory() : station.inventory())) return;
         sessions.remove(p.getUniqueId());
         giveBack(p, persist(p, session).returned());
+        if (station != null && plugin.isEnabled()) {
+            boolean resume = e.getReason() == InventoryCloseEvent.Reason.PLAYER;
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (!p.isOnline() || busy(p)) return;
+                p.updateInventory();
+                if (resume) resume(p, session, -1);
+            });
+        }
     }
 
     /**
@@ -472,10 +552,11 @@ public final class BackpackGui implements Listener {
     private Outcome persist(Player p, Session session) {
         wheel.end(p.getUniqueId());
         Inventory inv = session.inventory();
-        if (!session.panel().active()) session.window().capture(inv::getItem);
+        if (session.panel().station != null) session.panel().station.finish();
+        else if (!session.panel().active()) session.window().capture(inv::getItem);
         List<ItemStack> modules = session.panel().modules;
         List<ItemStack> contents = session.window().contents;
-        List<ItemStack> returned = new ArrayList<>();
+        List<ItemStack> returned = session.panel().returned;
         for (int i = 0; i < contents.size(); i++) {
             ItemStack item = contents.get(i);
             if (refusal(item) != null) {
