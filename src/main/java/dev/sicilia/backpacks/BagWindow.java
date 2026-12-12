@@ -15,6 +15,14 @@ final class BagWindow<T> {
         this.contents = contents;
     }
 
+    int row() {
+        return row;
+    }
+
+    void restoreRow(int previous) {
+        row = Math.clamp(previous, 0, tier.storageRows() - tier.visibleRows());
+    }
+
     int size() {
         return FIRST + tier.visibleRows() * 9;
     }

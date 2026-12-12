@@ -31,6 +31,7 @@ final class Station {
     private final BackpackGui.Session session;
     private final Player player;
     private final ServerPlayer owner;
+    private final org.bukkit.World world;
     private final BundleScroll wheel;
     private final Upgrade type;
     private final SimpleContainer bag;
@@ -50,6 +51,7 @@ final class Station {
         this.gui = gui;
         this.session = session;
         this.player = player;
+        world = player.getWorld();
         this.owner = ((CraftPlayer) player).getHandle();
         this.wheel = wheel;
         selected = session.panel().selected();
@@ -81,6 +83,10 @@ final class Station {
             storage.add(rows[i]);
         }
         recipes = new RecipeStorage(owner, storage, playerSize, this::acceptsItem);
+    }
+
+    boolean sameWorld() {
+        return player.getWorld() == world;
     }
 
     boolean open(BackpacksPlugin plugin) {

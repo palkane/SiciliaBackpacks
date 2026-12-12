@@ -74,6 +74,10 @@ public final class BackpackGui implements Listener {
     }
 
     public boolean open(Player p, Target target) {
+        return open(p, target, 0);
+    }
+
+    private boolean open(Player p, Target target, int row) {
         if (busy(p)) return true;
         ItemStack bag = read(p, target);
         Tier tier = BagStore.tierOf(bag);
@@ -100,6 +104,7 @@ public final class BackpackGui implements Listener {
         var window = new BagWindow<>(tier, contents);
         Inventory inv = Bukkit.createInventory(new BackpackHolder(), window.size(), title(tier, BackpackColors.read(bag)));
         var moves = new QuickMoves(window, inv, p.getInventory(), target.accessory() ? -1 : target.index());
+        window.restoreRow(row);
         Session session = new Session(target, BagStore.bagId(bag), inv, window, moves, new UpgradePanel(modules));
         header(session);
         render(session);
@@ -144,7 +149,7 @@ public final class BackpackGui implements Listener {
         }
         if (scrollable && BundleScroll.control(raw)) {
             String label = raw == BagWindow.UP ? "↑ 上一行" : "↓ 下一行";
-            return marker(Material.PAPER, label + " · 左击换行，持物右击切换拖分", skin);
+            return marker(Material.PAPER, label + " · 左击换行", skin);
         }
         return marker(Material.GRAY_STAINED_GLASS_PANE, null, skin);
     }
@@ -220,6 +225,7 @@ public final class BackpackGui implements Listener {
         } else {
             panel.slot(player, event, event.getRawSlot());
         }
+        wheel.afterClick(player, event);
         if (panel.active()) showPanel(player, session);
         else {
             header(session);
@@ -466,8 +472,14 @@ public final class BackpackGui implements Listener {
         sessions.remove(p.getUniqueId());
         giveBack(p, persist(p, session).returned());
         if (station != null && plugin.isEnabled()) {
+            boolean manual = e.getReason() == InventoryCloseEvent.Reason.PLAYER;
             Bukkit.getScheduler().runTask(plugin, () -> {
-                if (p.isOnline() && !busy(p) && free(p)) p.updateInventory();
+                if (!p.isOnline() || p.isDead() || busy(p) || !free(p)) return;
+                p.updateInventory();
+                if (!manual || !station.sameWorld() || !allowed(p) || p.getGameMode() == org.bukkit.GameMode.SPECTATOR
+                        || !QuickMoves.empty(p.getItemOnCursor())) return;
+                if (session.bagId().equals(BagStore.bagId(read(p, session.target()))))
+                    open(p, session.target(), session.window().row());
             });
         }
     }

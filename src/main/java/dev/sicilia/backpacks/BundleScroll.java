@@ -29,7 +29,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntConsumer;
 import org.bukkit.entity.Player;
-import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.plugin.Plugin;
@@ -44,7 +43,8 @@ final class BundleScroll implements PacketListener, AutoCloseable {
         final Map<Integer, Integer> selected = new ConcurrentHashMap<>();
         volatile int window = -1;
         volatile int state;
-        volatile boolean dragMode;
+        volatile ItemStack cursor = ItemStack.EMPTY;
+        org.bukkit.inventory.ItemStack previous;
         boolean scheduled, refresh;
         long clicked;
 
@@ -55,6 +55,10 @@ final class BundleScroll implements PacketListener, AutoCloseable {
             size = first == 0 ? inventory.getSize() : first + 36;
             this.types = types;
             this.scroll = scroll;
+        }
+
+        boolean cursorChanged(org.bukkit.inventory.ItemStack held) {
+            return QuickMoves.empty(held) ? previous != null : previous == null || !held.isSimilar(previous);
         }
 
         boolean tracked(int raw) {
@@ -112,26 +116,17 @@ final class BundleScroll implements PacketListener, AutoCloseable {
         Track track = active.get(player.getUniqueId());
         if (track == null) return;
         int raw = event.getRawSlot();
-        boolean toggle = track.first == 0 ? control(raw) && event.getClick() == ClickType.RIGHT
-                : track.storage(raw) && event.getClick() == ClickType.SHIFT_RIGHT;
-        if (toggle && !event.isCancelled() && !QuickMoves.empty(event.getCursor())) {
-            if (track.first != 0) event.setCancelled(true);
-            track.dragMode = !track.dragMode;
-            track.refresh = true;
-        } else if (track.storage(raw)) {
+        if (track.storage(raw)) {
             track.clicked |= 1L << raw;
-            track.refresh |= switch (event.getAction()) {
-                case PLACE_ALL, PLACE_SOME, PLACE_ONE, SWAP_WITH_CURSOR, HOTBAR_SWAP, HOTBAR_MOVE_AND_READD -> true;
-                default -> false;
-            };
-        } else if (!track.dragMode) return;
+            if (event.getAction() == org.bukkit.event.inventory.InventoryAction.PLACE_SOME) track.refresh = true;
+        }
+        if (track.scheduled && track.cursorChanged(event.getCursor())) track.refresh = true;
         scheduleSync(track);
     }
 
     void afterDrag(Player player) {
         Track track = active.get(player.getUniqueId());
-        if (track == null || !track.dragMode) return;
-        track.dragMode = false;
+        if (track == null) return;
         track.refresh = true;
         scheduleSync(track);
     }
@@ -146,14 +141,15 @@ final class BundleScroll implements PacketListener, AutoCloseable {
             if (active.get(player.getUniqueId()) != track || player.getOpenInventory().getTopInventory() != track.inventory) return;
             long clicked = track.clicked;
             track.clicked = 0;
-            if (track.dragMode && player.getItemOnCursor().isEmpty()) {
-                track.dragMode = false;
+            var held = player.getItemOnCursor();
+            if (track.cursorChanged(held)) {
+                track.previous = QuickMoves.empty(held) ? null : held.clone();
                 track.refresh = true;
             }
             if (track.refresh) {
                 track.refresh = false;
                 player.updateInventory();
-            } else if (!track.dragMode && track.window >= 0) {
+            } else if (track.window >= 0 && track.previous == null) {
                 while (clicked != 0) {
                     int slot = Long.numberOfTrailingZeros(clicked);
                     clicked &= clicked - 1;
@@ -166,8 +162,13 @@ final class BundleScroll implements PacketListener, AutoCloseable {
         });
     }
 
-    ItemStack decorate(ItemStack stack, int raw, boolean dragMode, PacketWrapper<?> packet) {
-        if (dragMode) return stack;
+    static boolean dragTarget(ItemStack stack, ItemStack cursor) {
+        if (cursor == null || cursor.isEmpty()) return false;
+        return stack == null || stack.isEmpty() || (stack.getAmount() < stack.getMaxStackSize()
+                && ItemStack.isSameItemSameComponents(stack, cursor));
+    }
+
+    ItemStack decorate(ItemStack stack, PacketWrapper<?> packet) {
         if (stack == null || stack.isEmpty()) {
             return ItemStack.builder().type(ItemTypes.PAPER).amount(1).wrapper(packet)
                     .component(ComponentTypes.ITEM_MODEL, air).component(ComponentTypes.BUNDLE_CONTENTS, probe)
@@ -199,7 +200,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
     }
 
     private ItemStack project(Track track, int raw, ItemStack item, PacketWrapper<?> packet) {
-        var icon = decorate(item, raw, track.dragMode && track.storage(raw), packet);
+        var icon = track.storage(raw) && dragTarget(item, track.cursor) ? item : decorate(item, packet);
         if (icon == item) track.selected.remove(raw);
         else track.selected.put(raw, -1);
         return icon;
@@ -225,6 +226,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
             var packet = new WrapperPlayServerWindowItems(event);
             if (track.window < 0 || track.window != packet.getWindowId() || packet.getItems().size() < track.size) return;
             track.state = packet.getStateId();
+            track.cursor = packet.getCarriedItem().orElse(ItemStack.EMPTY);
             var items = new ArrayList<>(packet.getItems());
             for (int raw = track.first; raw < track.size; raw++) items.set(raw, project(track, raw, items.get(raw), packet));
             packet.setItems(items);
