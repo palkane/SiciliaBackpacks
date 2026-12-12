@@ -100,6 +100,7 @@ final class Station {
             return menu;
         }, Component.literal("随身" + type.title)));
         if (opened.isEmpty() || owner.containerMenu != menu) return false;
+        wheel.opened(player);
         if (stove != null) cooking = Bukkit.getScheduler().runTaskTimer(plugin, stove::advance, 1, 1);
         return true;
     }

@@ -71,6 +71,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
     }
 
     private final Plugin plugin;
+    private final NativeScroll nativeScroll;
     private final ScrollTags tags = new ScrollTags();
     private final Map<UUID, Track> active = new ConcurrentHashMap<>();
     private final PacketListenerCommon listener;
@@ -84,6 +85,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
 
     BundleScroll(Plugin plugin) {
         this.plugin = plugin;
+        nativeScroll = new NativeScroll(plugin);
         listener = PacketEvents.getAPI().getEventManager().registerListener(this, PacketListenerPriority.HIGH);
     }
 
@@ -92,6 +94,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
     }
 
     void begin(Player player, Inventory inventory, IntConsumer scroll, int offset) {
+        if (nativeScroll.begin(player, inventory, scroll, offset)) return;
         var user = PacketEvents.getAPI().getPlayerManager().getUser(player);
         if (user == null) return;
         var track = new Track(player, inventory, tags.itemIds(user.getClientVersion()), scroll, offset);
@@ -99,11 +102,16 @@ final class BundleScroll implements PacketListener, AutoCloseable {
         active.put(player.getUniqueId(), track);
     }
 
+    void opened(Player player) {
+        nativeScroll.opened(player);
+    }
+
     void invalidateTags() {
         tags.invalidate();
     }
 
     void end(UUID player) {
+        nativeScroll.end(player);
         Track track = active.remove(player);
         if (track != null) tags.send(track.player, false);
     }
@@ -274,6 +282,7 @@ final class BundleScroll implements PacketListener, AutoCloseable {
     @Override
     public void close() {
         active.keySet().forEach(this::end);
+        nativeScroll.close();
         PacketEvents.getAPI().getEventManager().unregisterListener(listener);
     }
 }

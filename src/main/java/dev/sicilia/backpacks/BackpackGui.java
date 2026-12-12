@@ -112,6 +112,7 @@ public final class BackpackGui implements Listener {
             if (window.scrollable()) wheel.begin(p, inv, step -> scroll(p, session, step));
             if (p.openInventory(inv) == null || p.getOpenInventory().getTopInventory() != inv) return true;
             sessions.put(p.getUniqueId(), session);
+            if (window.scrollable()) wheel.opened(p);
         } finally {
             if (sessions.get(p.getUniqueId()) != session) wheel.end(p.getUniqueId());
         }
