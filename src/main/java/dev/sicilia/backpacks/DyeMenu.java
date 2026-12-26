@@ -7,19 +7,13 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
-import org.bukkit.event.Listener;
-import org.bukkit.event.block.Action;
-import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 
 /**
- * 背包染色入口：潜行右键手持背包或 /backpack dye，打开 LumaMenu 染色界面（布局 backpack-dye.yml，见 {@link DyeSessions}）。
+ * 背包染色入口：主手持包潜行右键空气或 /backpack dye，打开 LumaMenu 染色界面（布局 backpack-dye.yml，见 {@link DyeSessions}）。
  * 界面和提示都不显示颜色代码，色块只带颜色名。
  */
-public final class DyeMenu implements Listener {
+public final class DyeMenu {
     /** 与 tools/dye_layout.py 的 PALETTE / NAMES 一一对应：16 种染料色，再加 8 个色相的浅、正、深三档。 */
     static final int[] PALETTE = {
             0xF9FFFE, 0xF9801D, 0xC74EBD, 0x3AB3DA, 0xFED83D, 0x80C71F, 0xF38BAA, 0x474F52,
@@ -96,32 +90,6 @@ public final class DyeMenu implements Listener {
         }
         AccessoryBridge.equip(p, target.index(), item);
         plugin.backDisplay().refresh(p);
-    }
-
-    /** LOW：先于配饰栏的潜行右键快捷装备认领这个手势，配饰栏看到 useItemInHand=DENY 就不再处理。 */
-    @EventHandler(priority = EventPriority.LOW)
-    public void onInteract(PlayerInteractEvent e) {
-        if (e.getHand() != EquipmentSlot.HAND || !e.getPlayer().isSneaking()) {
-            return;
-        }
-        if (e.getAction() != Action.RIGHT_CLICK_AIR && e.getAction() != Action.RIGHT_CLICK_BLOCK) {
-            return;
-        }
-        ItemStack item = e.getItem();
-        if (BagStore.tier(item) == 0) {
-            return;
-        }
-        Player p = e.getPlayer();
-        e.setCancelled(true);
-        if (!RaidGuard.worldAllowed(p, plugin.allowedWorlds())) {
-            p.sendMessage(Component.text("背包只能在主世界使用", NamedTextColor.RED));
-            return;
-        }
-        if (RaidGuard.inRaid(p)) {
-            p.sendMessage(Component.text("副本里不能整理随身背包", NamedTextColor.RED));
-            return;
-        }
-        open(p, p.getInventory().getHeldItemSlot());
     }
 
     /** 自定义颜色：#RRGGBB、RRGGBB、R,G,B（0–255）或 16 种染料的英文名；格式不对返回 null。 */

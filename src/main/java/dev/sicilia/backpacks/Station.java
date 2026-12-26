@@ -94,7 +94,7 @@ final class Station {
             menu = create(id, inv);
             menu.checkReachable = false;
             top = menu.slots.size() - VISIBLE;
-            result = type == CRAFT ? 0 : top - 1;
+            result = type == CRAFT ? 0 : type == ENDER ? -1 : top - 1;
             bindRows();
             wheel.begin(player, inventory(), this::scroll, top);
             return menu;
@@ -156,6 +156,7 @@ final class Station {
             };
             case CUTTER -> new StonecutterMenu(id, inv, access);
             case ANVIL -> new AnvilMenu(id, inv);
+            case ENDER -> ChestMenu.threeRows(id, inv, owner.getEnderChestInventory());
             default -> new AbstractFurnaceMenu(
                     type == BLAST ? MenuType.BLAST_FURNACE : type == SMOKE ? MenuType.SMOKER : MenuType.FURNACE,
                     type == BLAST ? RecipePropertySet.BLAST_FURNACE_INPUT : type == SMOKE ? RecipePropertySet.SMOKER_INPUT : RecipePropertySet.FURNACE_INPUT,
@@ -254,7 +255,7 @@ final class Station {
         var item = from.getItem();
         if (item.isEmpty()) return;
         int first = type == CRAFT ? 1 : 0;
-        int end = type == CRAFT ? top : result;
+        int end = type == CRAFT || type == ENDER ? top : result;
         if (stove != null) {
             if (gui.refusal(asBukkitMirror(item)) != null) return;
             first = stove.cooks(item) ? 0 : 1;
@@ -277,6 +278,10 @@ final class Station {
 
     private void withdraw(int raw) {
         var slot = menu.getSlot(raw);
+        if (type == ENDER) {
+            stow(slot);
+            return;
+        }
         var initial = slot.getItem().copy();
         for (int n = 0; n < 64 && owner.containerMenu == menu; n++) {
             var item = slot.getItem();
@@ -295,6 +300,23 @@ final class Station {
             returnItem(taken);
             if (raw != result || stove != null) return;
         }
+    }
+
+    /** 先收进背包，背包不收或放不下的部分再进玩家物品栏，其余留在末影箱。 */
+    private void stow(Slot from) {
+        var item = from.getItem();
+        int before = item.getCount();
+        for (boolean toBag : new boolean[]{true, false}) {
+            for (boolean merge : new boolean[]{true, false}) {
+                for (var slot : storage) {
+                    if (item.isEmpty()) break;
+                    if ((slot.container == bag) == toBag && slot.hasItem() == merge && slot.mayPlace(item)) slot.safeInsert(item);
+                }
+            }
+        }
+        if (item.getCount() == before) return;
+        if (item.isEmpty()) from.set(ItemStack.EMPTY);
+        else from.setChanged();
     }
 
     private void returnItem(ItemStack item) {
@@ -317,7 +339,7 @@ final class Station {
                 Bukkit.getLogger().log(java.util.logging.Level.SEVERE, "炉具写回失败，退回物品：" + player.getName(), ex);
             }
         }
-        else for (int i = 0; i < top; i++) {
+        else if (type != ENDER) for (int i = 0; i < top; i++) {
             if (i == result) continue;
             var slot = menu.getSlot(i);
             returnItem(slot.container.removeItemNoUpdate(slot.getContainerSlot()));

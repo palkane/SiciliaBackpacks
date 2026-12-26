@@ -43,7 +43,7 @@ public final class BackpacksPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new CraftListener(), this);
 
         dyeMenu = new DyeMenu(this);
-        getServer().getPluginManager().registerEvents(dyeMenu, this);
+        getServer().getPluginManager().registerEvents(new BackpackInteraction(this), this);
 
         backDisplay = new BackDisplay(this);
         effects = new UpgradeEffects(this);

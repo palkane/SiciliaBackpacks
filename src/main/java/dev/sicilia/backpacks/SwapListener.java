@@ -10,6 +10,8 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryType;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
@@ -17,7 +19,19 @@ import org.bukkit.plugin.Plugin;
 /** Double-tap F (swap hands) within the configured window opens the held backpack or the one in the accessory back slot; inside an expedition run the gesture belongs to the WasteCity raid map. */
 public final class SwapListener implements Listener {
     private final Plugin plugin;
-    private final Map<UUID, Long> lastSwap = new HashMap<>();
+    private final Map<UUID, Tap> lastSwap = new HashMap<>();
+
+    private record Tap(long time, int slot, ItemStack main, ItemStack off, int backIndex, ItemStack back) {
+        boolean matches(Player p, boolean swapped) {
+            var inv = p.getInventory();
+            return inv.getHeldItemSlot() == slot
+                    && (swapped ? off : main).equals(inv.getItemInMainHand())
+                    && (swapped ? main : off).equals(inv.getItemInOffHand())
+                    && (back == null || (AccessoryBridge.index(p) == backIndex
+                            && back.equals(AccessoryBridge.equipped(p, backIndex))));
+        }
+    }
+
     private long windowMs = 350;
 
     public SwapListener(Plugin plugin) {
@@ -31,48 +45,50 @@ public final class SwapListener implements Listener {
     /** 副手在玩家背包里的格号。 */
     static final int OFF_HAND_SLOT = 40;
 
-    @EventHandler(priority = EventPriority.HIGH)
+    @EventHandler(priority = EventPriority.MONITOR)
     public void onSwap(PlayerSwapHandItemsEvent e) {
         Player p = e.getPlayer();
-        // 出征副本里双击 F 归废城地图（SiciliaWasteCity FieldMap），背包在副本里本来也打不开，这里不抢这个手势
-        if (RaidGuard.inRun(p)) {
-            lastSwap.remove(p.getUniqueId());
-            return;
-        }
-        // 事件里的 getMainHandItem() 是“将要换到主手”的物品（即当前副手），这里要看两只手当前实际拿着什么
-        int handSlot = handSlot(p);
-        boolean equipped = handSlot < 0 && AccessoryBridge.available()
-                && BagStore.tier(AccessoryBridge.equipped(p)) > 0;
-        if (handSlot < 0 && !equipped) {
-            lastSwap.remove(p.getUniqueId());
-            return;
-        }
+        Tap first = lastSwap.remove(p.getUniqueId());
+        if (e.isCancelled() || RaidGuard.inRun(p)) return;
+
         long now = System.currentTimeMillis();
-        Long prev = lastSwap.put(p.getUniqueId(), now);
-        if (prev == null || (now - prev) > windowMs) {
+        if (first != null && now - first.time() <= windowMs && first.matches(p, true)) {
+            // 两次原版交换互相抵消；事件返回后才会换回，开窗绑定来源格必须再晚一步。
+            plugin.getServer().getScheduler().runTask(plugin, () -> openAfterSwap(p, first));
             return;
         }
-        lastSwap.remove(p.getUniqueId());
-        e.setCancelled(true);
-        if (!guarded(p)) {
-            return;
+
+        var inv = p.getInventory();
+        ItemStack main = inv.getItemInMainHand();
+        ItemStack off = inv.getItemInOffHand();
+        int index = -1;
+        ItemStack back = null;
+        if (BagStore.tier(main) <= 0 && BagStore.tier(off) <= 0) {
+            index = AccessoryBridge.index(p);
+            if (index < 0) return;
+            back = AccessoryBridge.equipped(p, index);
+            if (BagStore.tier(back) <= 0) return;
         }
-        // 第一次按 F 已把背包换到另一只手，第二次按下时就打开它现在所在的那只手
-        if (handSlot >= 0) {
-            bang().gui().open(p, handSlot);
-        } else {
+        lastSwap.put(p.getUniqueId(), new Tap(now, inv.getHeldItemSlot(), main.clone(), off.clone(),
+                index, back == null ? null : back.clone()));
+    }
+
+    private void openAfterSwap(Player p, Tap first) {
+        if (!p.isOnline() || p.isDead() || RaidGuard.inRun(p)) return;
+        InventoryType view = p.getOpenInventory().getType();
+        if (view != InventoryType.CRAFTING && view != InventoryType.CREATIVE) return;
+        if (!first.matches(p, false) || !guarded(p)) return;
+        if (first.back() != null) {
             bang().gui().openAccessory(p);
+        } else {
+            // 双手各有包时沿用第二按前的主手优先，该包换回后在副手。
+            bang().gui().open(p, BagStore.tier(first.off()) > 0 ? OFF_HAND_SLOT : first.slot());
         }
     }
 
-    private static int handSlot(Player p) {
-        if (BagStore.tier(p.getInventory().getItemInMainHand()) > 0) {
-            return p.getInventory().getHeldItemSlot();
-        }
-        if (BagStore.tier(p.getInventory().getItemInOffHand()) > 0) {
-            return OFF_HAND_SLOT;
-        }
-        return -1;
+    @EventHandler
+    public void onQuit(PlayerQuitEvent e) {
+        lastSwap.remove(e.getPlayer().getUniqueId());
     }
 
     private BackpacksPlugin bang() {

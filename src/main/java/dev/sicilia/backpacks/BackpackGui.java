@@ -32,13 +32,24 @@ import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.plugin.Plugin;
 
 /**
- * 背包窗口：打开时记下来源（玩家背包格或配饰背部槽）和背包身份，窗口开着时锁住来源格，
+ * 背包窗口：打开时记下来源（玩家背包格、配饰背部槽或地面背包）和背包身份，窗口开着时锁住来源，
  * 关窗、死亡或插件停用时把窗口内容写回同一个背包。背包、潜影盒和 NBT 过大的书不能放进背包。
  * 内容存在物品上，所以来源背包一旦在窗口打开期间被移走就会刷物或丢物，来源格必须锁住。
  */
 public final class BackpackGui implements Listener {
-    /** 背包来源：玩家背包格子，或配饰栏某个槽位的子槽。 */
-    public record Target(boolean accessory, int index) {
+    public record Target(boolean accessory, int index, GroundBag ground) {
+        public Target(boolean accessory, int index) {
+            this(accessory, index, null);
+        }
+
+        static Target placed(GroundBag bag) {
+            return new Target(false, -1, bag);
+        }
+
+        boolean reachable(Player p) {
+            return ground == null || ground.reachable(p);
+        }
+
         public static Target inventory(int slot) {
             return new Target(false, slot);
         }
@@ -65,6 +76,23 @@ public final class BackpackGui implements Listener {
         wheel = new BundleScroll(plugin);
     }
 
+    public record StorageSnapshot(int index, ItemStack[] contents) {}
+
+    public StorageSnapshot storageSnapshot(Player p, Inventory top, int raw) {
+        Session session = sessions.get(p.getUniqueId());
+        if (session == null || session.inventory() != top || session.panel().active()
+                || session.panel().station != null || p.getOpenInventory().getTopInventory() != top
+                || !valid(p, session)) return null;
+        var window = session.window();
+        var contents = new ItemStack[window.contents.size()];
+        for (int i = 0; i < contents.length; i++) {
+            int visible = window.raw(i);
+            ItemStack stack = visible < 0 ? window.contents.get(i) : top.getItem(visible);
+            if (stack != null) contents[i] = stack.clone();
+        }
+        return new StorageSnapshot(window.index(raw), contents);
+    }
+
     public boolean open(Player p, int invSlot) {
         return open(p, Target.inventory(invSlot));
     }
@@ -78,7 +106,7 @@ public final class BackpackGui implements Listener {
     }
 
     private boolean open(Player p, Target target, int row) {
-        if (busy(p)) return true;
+        if (busy(p) || !target.reachable(p)) return true;
         ItemStack bag = read(p, target);
         Tier tier = BagStore.tierOf(bag);
         if (tier == null) {
@@ -97,7 +125,7 @@ public final class BackpackGui implements Listener {
         bag.editMeta(meta -> meta.lore(null));
         bag = BagStore.bindId(bag);
         if (!write(p, target, bag)) {
-            p.sendMessage(Component.text("背部背包暂时无法打开", NamedTextColor.RED));
+            p.sendMessage(Component.text("背包暂时无法打开", NamedTextColor.RED));
             return true;
         }
 
@@ -115,6 +143,16 @@ public final class BackpackGui implements Listener {
             if (window.scrollable()) wheel.opened(p);
         } finally {
             if (sessions.get(p.getUniqueId()) != session) wheel.end(p.getUniqueId());
+        }
+        if (target.ground() != null) {
+            Bukkit.getScheduler().runTaskTimer(plugin, task -> {
+                if (sessions.get(p.getUniqueId()) != session) {
+                    task.cancel();
+                } else if (!target.reachable(p) || !allowed(p)) {
+                    p.closeInventory();
+                    task.cancel();
+                }
+            }, 5L, 5L);
         }
         Bukkit.getPluginManager().callEvent(new BackpackOpenEvent(p, tier.id, target.accessory()));
         return true;
@@ -235,7 +273,7 @@ public final class BackpackGui implements Listener {
     }
 
     boolean valid(Player p, Session s) {
-        return sessions.get(p.getUniqueId()) == s && p.isOnline() && !p.isDead() && allowed(p)
+        return sessions.get(p.getUniqueId()) == s && p.isOnline() && !p.isDead() && allowed(p) && s.target().reachable(p)
                 && s.bagId().equals(BagStore.bagId(read(p, s.target())));
     }
 
@@ -276,6 +314,7 @@ public final class BackpackGui implements Listener {
     }
 
     static ItemStack read(Player p, Target target) {
+        if (target.ground() != null) return target.ground().read();
         if (!target.accessory()) {
             return target.index() < 0 ? null : p.getInventory().getItem(target.index());
         }
@@ -283,6 +322,14 @@ public final class BackpackGui implements Listener {
     }
 
     private boolean write(Player p, Target target, ItemStack bag) {
+        if (target.ground() != null) {
+            try {
+                return target.ground().save(p, bag);
+            } catch (RuntimeException ex) {
+                plugin.getLogger().log(Level.SEVERE, "地面背包写回失败：" + BagStore.bagId(bag), ex);
+                return false;
+            }
+        }
         if (!target.accessory()) {
             p.getInventory().setItem(target.index(), bag);
             return true;
@@ -310,7 +357,7 @@ public final class BackpackGui implements Listener {
         }
         if (!(top.getHolder() instanceof BackpackHolder)) return;
         int raw = e.getRawSlot();
-        if (session == null || session.inventory() != top) {
+        if (session == null || session.inventory() != top || !session.target().reachable(p)) {
             e.setCancelled(true);
             return;
         }
@@ -437,7 +484,8 @@ public final class BackpackGui implements Listener {
             return;
         }
         if (!(top.getHolder() instanceof BackpackHolder)) return;
-        if (session == null || session.panel().active()) {
+        if (session == null || session.panel().active() || !(e.getWhoClicked() instanceof Player viewer)
+                || !session.target().reachable(viewer)) {
             e.setCancelled(true);
             return;
         }
@@ -503,7 +551,7 @@ public final class BackpackGui implements Listener {
             e.getDrops().addAll(outcome.returned());
         }
         ItemStack updated = outcome.updated();
-        if (updated == null) {
+        if (updated == null || session.target().ground() != null) {
             return;
         }
         ListIterator<ItemStack> drops = e.getDrops().listIterator();
@@ -547,8 +595,6 @@ public final class BackpackGui implements Listener {
                 contents.set(i, null);
             }
         }
-        inv.clear();
-
         ItemStack bag = read(p, session.target());
         if (bag == null || !session.bagId().equals(BagStore.bagId(bag))) {
             plugin.getLogger().warning("背包窗口关闭时来源背包已不在原位：" + p.getName() + " " + session.bagId()
@@ -571,11 +617,27 @@ public final class BackpackGui implements Listener {
         if (tier != null) {
             updated.editMeta(meta -> meta.lore(null));
         }
-        write(p, session.target(), updated);
+        if (!write(p, session.target(), updated)
+                && (session.target().ground() != null || !updated.equals(read(p, session.target())))) {
+            // A listener can throw after equip has already committed. Never refund the entire old bag a second time.
+            var folder = plugin.getDataFolder().toPath().resolve("unconfirmed");
+            try {
+                java.nio.file.Files.createDirectories(folder);
+                var file = folder.resolve(p.getUniqueId() + "-" + UUID.randomUUID() + ".nbt");
+                java.nio.file.Files.write(file, updated.serializeAsBytes(), java.nio.file.StandardOpenOption.CREATE_NEW,
+                        java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.SYNC);
+                plugin.getLogger().severe("背包写回未确认，请核对原包 " + session.bagId() + " 与待核快照 " + file);
+            } catch (java.io.IOException | RuntimeException failure) {
+                plugin.getLogger().log(Level.SEVERE, "背包写回和快照失败：" + p.getUniqueId() + " " + session.bagId(), failure);
+            }
+            p.sendMessage(Component.text("背包保存异常，请联系管理员核对", NamedTextColor.RED));
+            return new Outcome(null, returned);
+        }
+        inv.clear();
         return new Outcome(updated, returned);
     }
 
-    private static void giveBack(Player p, List<ItemStack> items) {
+    static void giveBack(Player p, List<ItemStack> items) {
         for (ItemStack item : items) {
             if (item == null || item.getType().isAir()) {
                 continue;

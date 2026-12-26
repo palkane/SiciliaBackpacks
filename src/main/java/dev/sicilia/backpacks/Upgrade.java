@@ -15,7 +15,7 @@ enum Upgrade {
     PICKUP("自动拾取", "捡起的物品优先收入背包"),
     MAGNET("磁铁", "牵引视线内的掉落物"),
     FILTER("过滤器", "限制放入背包的物品，取出不受限"),
-    FEED("自动进食", "饥饿时从包里取用普通熟食和干粮"),
+    FEED("自动进食", "饥饿时按顺序取用包里的食物，包括作物和料理"),
     REFILL("自动补充", "用尽方块或食物时补回原位"),
     COMPACT("自动压缩", "九份金属、宝石或煤等压成一块"),
     VOID("虚空", "销毁指定的普通掉落物，不清理存货"),
@@ -25,6 +25,7 @@ enum Upgrade {
     SMOKE("烟熏炉", "展开随身烟熏炉"),
     CUTTER("切石机", "展开随身切石机"),
     ANVIL("铁砧", "展开随身铁砧"),
+    ENDER("末影箱", "展开自己的末影箱"),
     XP("经验储存", "按经验点存取"),
     TANK("储液罐", "用包里的桶存取水和岩浆"),
     DEPOSIT("自动存入", "打开普通箱子或木桶时存入指定物品"),
@@ -100,7 +101,7 @@ enum Upgrade {
     }
 
     boolean station() {
-        return furnace() || this == CRAFT || this == CUTTER || this == ANVIL;
+        return furnace() || this == CRAFT || this == CUTTER || this == ANVIL || this == ENDER;
     }
 
     boolean furnace() {

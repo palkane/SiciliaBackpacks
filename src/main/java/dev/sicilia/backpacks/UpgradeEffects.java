@@ -2,7 +2,10 @@ package dev.sicilia.backpacks;
 
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import java.util.*;
+import net.minecraft.core.component.DataComponents;
 import org.bukkit.*;
+import org.bukkit.craftbukkit.entity.CraftPlayer;
+import org.bukkit.craftbukkit.inventory.CraftItemStack;
 import org.bukkit.block.Barrel;
 import org.bukkit.block.Chest;
 import org.bukkit.block.DoubleChest;
@@ -189,27 +192,56 @@ final class UpgradeEffects implements Listener {
         });
     }
 
-    private static final Set<Material> FOOD = EnumSet.of(Material.BREAD, Material.APPLE, Material.CARROT,
-            Material.GOLDEN_CARROT, Material.BAKED_POTATO, Material.COOKED_BEEF, Material.COOKED_PORKCHOP,
-            Material.COOKED_MUTTON, Material.COOKED_CHICKEN, Material.COOKED_RABBIT, Material.COOKED_COD,
-            Material.COOKED_SALMON, Material.PUMPKIN_PIE, Material.MELON_SLICE, Material.DRIED_KELP, Material.COOKIE);
+    private static final NamespacedKey QUEST_TOKEN = new NamespacedKey("siciliaquest", "token");
+    private static final NamespacedKey FORGE_TOOL = new NamespacedKey("siciliaforge", "v2_format");
+
+    private static boolean canFeed(Player p, ItemStack module) {
+        return p.getGameMode() != GameMode.CREATIVE && !p.hasActiveItem()
+                && p.getOpenInventory().getType() == InventoryType.CRAFTING
+                && p.getFoodLevel() < 20 && p.getFoodLevel() <= 10 + get(module, "food");
+    }
+
+    private static ItemStack returnContainer(Access a, ItemStack food) {
+        var remainder = food.getData(DataComponentTypes.USE_REMAINDER);
+        if (remainder == null) return null;
+        var item = remainder.transformInto();
+        if (empty(item)) return null;
+        if (!a.acceptsItem(item)) return item;
+        int left = insert(a.items(), item, item.getAmount());
+        return left == 0 ? null : item.asQuantity(left);
+    }
 
     private boolean feed(Access a, ItemStack module) {
         var p = a.p;
-        if (p.getFoodLevel() > 10 + get(module, "food") || p.getGameMode() == GameMode.CREATIVE || p.hasActiveItem()) return false;
+        if (!canFeed(p, module)) return false;
         for (int i = 0; i < a.items().size(); i++) {
             var food = a.items().get(i);
-            if (empty(food) || !FOOD.contains(food.getType()) || !plain(food) || !permits(module, food)) continue;
+            if (empty(food)) continue;
             var properties = food.getData(DataComponentTypes.FOOD);
-            if (properties == null) continue;
-            int level = Math.min(20, properties.nutrition() + p.getFoodLevel());
-            var change = new FoodLevelChangeEvent(p, level, food.asOne());
-            if (!change.callEvent() || change.getFoodLevel() <= p.getFoodLevel()) return false;
+            if (properties == null || properties.nutrition() <= 0 || !food.hasData(DataComponentTypes.CONSUMABLE)
+                    || food.hasData(DataComponentTypes.MAX_DAMAGE) || p.hasCooldown(food)) continue;
+            var tags = food.getPersistentDataContainer();
+            if (tags.has(QUEST_TOKEN) || tags.has(FORGE_TOOL) || !permits(module, food)) continue;
+
+            int before = p.getFoodLevel();
+            var change = new FoodLevelChangeEvent(p, Math.min(20, before + properties.nutrition()), food.asOne());
+            if (!change.callEvent() || change.getFoodLevel() <= before || p.getFoodLevel() != before) return false;
+            var current = access(p);
+            if (current == null || !a.target.equals(current.target) || !a.bag.equals(current.bag)
+                    || !canFeed(p, module) || p.hasCooldown(food)) return false;
+
+            // 饥饿事件与容器由背包单独结算；原生食用只在写回后对单份副本执行。
+            var serving = CraftItemStack.asNMSCopy(food.asOne());
+            serving.remove(DataComponents.FOOD);
+            serving.remove(DataComponents.USE_REMAINDER);
             take(a.items(), i, 1);
+            var overflow = returnContainer(a, food);
             if (!a.save(null)) return false;
+            if (overflow != null) BackpackGui.giveBack(p, List.of(overflow));
             p.setFoodLevel(Math.min(20, change.getFoodLevel()));
             p.setSaturation(Math.min(p.getFoodLevel(), p.getSaturation() + properties.saturation()));
-            p.playSound(p, p.getEatingSound(food), 0.6f, 1);
+            var player = ((CraftPlayer) p).getHandle();
+            serving.finishUsingItem(player.level(), player);
             return true;
         }
         return false;
