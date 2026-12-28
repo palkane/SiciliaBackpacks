@@ -59,7 +59,8 @@ public final class BackpackGui implements Listener {
         }
     }
 
-    record Session(Target target, String bagId, Inventory inventory, BagWindow<ItemStack> window, QuickMoves moves, UpgradePanel panel) {
+    record Session(Target target, String bagId, Inventory inventory, BagWindow<ItemStack> window, QuickMoves moves, UpgradePanel panel,
+                   BackpackConfig config) {
     }
 
     /** 写回结果：写回后的背包（来源不在时为 null）与没能存进去、要还给玩家的物品。 */
@@ -129,11 +130,12 @@ public final class BackpackGui implements Listener {
             return true;
         }
 
+        var config = ((BackpacksPlugin) plugin).config();
         var window = new BagWindow<>(tier, contents);
-        Inventory inv = Bukkit.createInventory(new BackpackHolder(), window.size(), title(tier, BackpackColors.read(bag)));
+        Inventory inv = Bukkit.createInventory(new BackpackHolder(), window.size(), title(tier, BackpackColors.read(bag), textured(config)));
         var moves = new QuickMoves(window, inv, p.getInventory(), target.accessory() ? -1 : target.index());
         window.restoreRow(row);
-        Session session = new Session(target, BagStore.bagId(bag), inv, window, moves, new UpgradePanel(modules));
+        Session session = new Session(target, BagStore.bagId(bag), inv, window, moves, new UpgradePanel(modules), config);
         header(session);
         render(session);
         try {
@@ -148,7 +150,7 @@ public final class BackpackGui implements Listener {
             Bukkit.getScheduler().runTaskTimer(plugin, task -> {
                 if (sessions.get(p.getUniqueId()) != session) {
                     task.cancel();
-                } else if (!target.reachable(p) || !allowed(p)) {
+                } else if (!target.reachable(p) || !allowed(p, config)) {
                     p.closeInventory();
                     task.cancel();
                 }
@@ -158,8 +160,8 @@ public final class BackpackGui implements Listener {
         return true;
     }
 
-    private boolean textured() {
-        return plugin.getConfig().getBoolean("textured-window", true)
+    private static boolean textured(BackpackConfig config) {
+        return config.texturedWindow()
                 && Bukkit.getPluginManager().isPluginEnabled("CraftEngine");
     }
 
@@ -177,7 +179,7 @@ public final class BackpackGui implements Listener {
     private void header(Session session) {
         var inv = session.inventory();
         var window = session.window();
-        boolean skin = textured();
+        boolean skin = textured(session.config());
         for (int raw = 0; raw < BagWindow.FIRST; raw++) inv.setItem(raw, headerItem(session, raw, skin, window.scrollable()));
     }
 
@@ -217,8 +219,8 @@ public final class BackpackGui implements Listener {
      * 标题从 (8, 6) 开始，先左移 8 对齐窗口左边；最后一层画完后退回到 x = 8 写字。字色按翻盖明暗取深或浅。
      * 没有 CraftEngine 或配置关闭贴图时只写档名。
      */
-    Component title(Tier tier, int[] colors) {
-        if (!textured()) {
+    Component title(Tier tier, int[] colors, boolean textured) {
+        if (!textured) {
             return Component.text("[背包] " + tier.name, NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false);
         }
         String image = "<image:siciliaitems:backpack_gui_r" + tier.id + "_";
@@ -251,14 +253,14 @@ public final class BackpackGui implements Listener {
         return open(p, Target.accessory(index));
     }
 
-    private boolean allowed(Player player) {
-        return !RaidGuard.inRaid(player) && RaidGuard.worldAllowed(player, ((BackpacksPlugin) plugin).allowedWorlds());
+    private static boolean allowed(Player player, BackpackConfig config) {
+        return !RaidGuard.inRaid(player) && RaidGuard.worldAllowed(player, config.allowedWorlds());
     }
 
     private void panelClick(Player player, Session session, InventoryClickEvent event) {
         event.setCancelled(true);
         var panel = session.panel();
-        if (!allowed(player) || !session.bagId().equals(BagStore.bagId(read(player, session.target())))) return;
+        if (!allowed(player, session.config()) || !session.bagId().equals(BagStore.bagId(read(player, session.target())))) return;
         if (panel.active()) {
             panel.click((BackpacksPlugin) plugin, player, session, event);
         } else {
@@ -273,7 +275,7 @@ public final class BackpackGui implements Listener {
     }
 
     boolean valid(Player p, Session s) {
-        return sessions.get(p.getUniqueId()) == s && p.isOnline() && !p.isDead() && allowed(p) && s.target().reachable(p)
+        return sessions.get(p.getUniqueId()) == s && p.isOnline() && !p.isDead() && allowed(p, s.config()) && s.target().reachable(p)
                 && s.bagId().equals(BagStore.bagId(read(p, s.target())));
     }
 
@@ -401,7 +403,7 @@ public final class BackpackGui implements Listener {
             return;
         }
         ItemStack incoming = movedIntoTop(e, p, top);
-        String refusal = refusal(incoming);
+        String refusal = refusal(incoming, session.config());
         if (refusal == null && !Upgrade.accepts(session.panel().modules, incoming)) refusal = "过滤器未放行这件物品";
         if (refusal != null) {
             e.setCancelled(true);
@@ -427,7 +429,7 @@ public final class BackpackGui implements Listener {
     }
 
     /** 不能放进背包的物品给出原因，可以放返回 null：背包、潜影盒、NBT 过大的书。 */
-    String refusal(ItemStack item) {
+    static String refusal(ItemStack item, BackpackConfig config) {
         if (item == null || item.getType().isAir()) {
             return null;
         }
@@ -439,7 +441,7 @@ public final class BackpackGui implements Listener {
         }
         Material type = item.getType();
         if ((type == Material.WRITTEN_BOOK || type == Material.WRITABLE_BOOK)
-                && item.serializeAsBytes().length > plugin.getConfig().getInt("max-book-bytes", 8192)) {
+                && item.serializeAsBytes().length > config.maxBookBytes()) {
             return "这本书内容太多，不能放进背包";
         }
         return null;
@@ -496,7 +498,7 @@ public final class BackpackGui implements Listener {
         }
         session.moves().reset();
         if (e.getWhoClicked() instanceof Player p) wheel.afterDrag(p);
-        String refusal = refusal(e.getOldCursor());
+        String refusal = refusal(e.getOldCursor(), session.config());
         for (int raw : e.getRawSlots()) {
             if (raw >= top.getSize()) continue;
             if (session.inventory() != top || session.window().index(raw) < 0) {
@@ -525,7 +527,7 @@ public final class BackpackGui implements Listener {
             Bukkit.getScheduler().runTask(plugin, () -> {
                 if (!p.isOnline() || p.isDead() || busy(p) || !free(p)) return;
                 p.updateInventory();
-                if (!manual || !station.sameWorld() || !allowed(p) || p.getGameMode() == org.bukkit.GameMode.SPECTATOR
+                if (!manual || !station.sameWorld() || !allowed(p, session.config()) || p.getGameMode() == org.bukkit.GameMode.SPECTATOR
                         || !QuickMoves.empty(p.getItemOnCursor())) return;
                 if (session.bagId().equals(BagStore.bagId(read(p, session.target()))))
                     open(p, session.target(), session.window().row());
@@ -590,7 +592,7 @@ public final class BackpackGui implements Listener {
         List<ItemStack> returned = session.panel().returned;
         for (int i = 0; i < contents.size(); i++) {
             ItemStack item = contents.get(i);
-            if (refusal(item) != null) {
+            if (refusal(item, session.config()) != null) {
                 returned.add(item);
                 contents.set(i, null);
             }

@@ -12,11 +12,9 @@ final class BackDisplay {
 
     private final BackpacksPlugin plugin;
     private HmccBack hmcc;
-    private boolean enabled;
 
     BackDisplay(BackpacksPlugin plugin) {
         this.plugin = plugin;
-        enabled = plugin.getConfig().getBoolean("back-display.enabled", true);
         if (Bukkit.getPluginManager().isPluginEnabled("HMCCosmetics")) hmcc = new HmccBack();
         else plugin.getLogger().info("未装 HMCCosmetics，背包不会显示在背上");
         Bukkit.getScheduler().runTaskTimer(plugin, this::poll, 10L, 5L);
@@ -49,7 +47,7 @@ final class BackDisplay {
 
     /** 背栏里的背包；关闭显示、副本或非主世界里返回 null。 */
     private ItemStack bagOnBack(Player player) {
-        if (!enabled || !AccessoryBridge.available()) return null;
+        if (!plugin.config().backDisplay() || !AccessoryBridge.available()) return null;
         if (!RaidGuard.worldAllowed(player, plugin.allowedWorlds())) return null;
         if (RaidGuard.inRaid(player)) return null;
         ItemStack bag = AccessoryBridge.equipped(player);

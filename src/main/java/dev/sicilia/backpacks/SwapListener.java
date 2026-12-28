@@ -32,14 +32,8 @@ public final class SwapListener implements Listener {
         }
     }
 
-    private long windowMs = 350;
-
     public SwapListener(Plugin plugin) {
         this.plugin = plugin;
-    }
-
-    public void setWindow(long ms) {
-        this.windowMs = ms;
     }
 
     /** 副手在玩家背包里的格号。 */
@@ -52,7 +46,7 @@ public final class SwapListener implements Listener {
         if (e.isCancelled() || RaidGuard.inRun(p)) return;
 
         long now = System.currentTimeMillis();
-        if (first != null && now - first.time() <= windowMs && first.matches(p, true)) {
+        if (first != null && now - first.time() <= bang().config().doubleTapMs() && first.matches(p, true)) {
             // 两次原版交换互相抵消；事件返回后才会换回，开窗绑定来源格必须再晚一步。
             plugin.getServer().getScheduler().runTask(plugin, () -> openAfterSwap(p, first));
             return;

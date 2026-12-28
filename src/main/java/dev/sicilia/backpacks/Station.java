@@ -137,7 +137,7 @@ final class Station {
 
     private boolean acceptsItem(ItemStack stack) {
         var item = asBukkitMirror(stack);
-        return gui.refusal(item) == null && accepts(session.panel().modules, item);
+        return BackpackGui.refusal(item, session.config()) == null && accepts(session.panel().modules, item);
     }
 
     private boolean canClear(List<Slot> slots) {
@@ -221,7 +221,7 @@ final class Station {
                 }
             }
         } else if (!menu.getCarried().isEmpty() && (slot.container == bag && !acceptsItem(menu.getCarried())
-                || raw < top && stove != null && gui.refusal(event.getCursor()) != null)) {
+                || raw < top && stove != null && BackpackGui.refusal(event.getCursor(), session.config()) != null)) {
             event.setCancelled(true);
         }
     }
@@ -231,7 +231,7 @@ final class Station {
         wheel.afterDrag(player);
         var item = asNMSCopy(e.getOldCursor());
         if (!gui.valid(player, session) || e.getRawSlots().stream().anyMatch(raw -> raw < 0 || raw >= menu.slots.size()
-                || !menu.getSlot(raw).mayPlace(item) || raw < top && stove != null && gui.refusal(e.getOldCursor()) != null)) e.setCancelled(true);
+                || !menu.getSlot(raw).mayPlace(item) || raw < top && stove != null && BackpackGui.refusal(e.getOldCursor(), session.config()) != null)) e.setCancelled(true);
     }
 
     private void collect() {
@@ -257,7 +257,7 @@ final class Station {
         int first = type == CRAFT ? 1 : 0;
         int end = type == CRAFT || type == ENDER ? top : result;
         if (stove != null) {
-            if (gui.refusal(asBukkitMirror(item)) != null) return;
+            if (BackpackGui.refusal(asBukkitMirror(item), session.config()) != null) return;
             first = stove.cooks(item) ? 0 : 1;
             end = first + 1;
         }

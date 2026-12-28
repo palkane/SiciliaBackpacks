@@ -1,18 +1,36 @@
-# Worlds where backpacks can be used (Main overworld survival). Empty = all.
+# 随身背包。改完在控制台或用管理员执行 /backpack reload，/backpack status 看当前值。
+# 写错会指出哪一项、为什么，并继续用原来的值。已经打开的背包按打开时的设置用完，下次打开才换新值。
+# 档位容量、拓展位数与窗口、模型和物品存档绑定，不在这里调。
+
+# 能用背包的世界（名字或前缀），空列表表示不限制。
 allowed-worlds:
   - world
-# Written/writable books whose serialized item data exceeds this many bytes cannot go into a backpack.
-# Shulker boxes and other backpacks are always refused.
+# 成书、书与笔的物品数据超过这么多字节就不能放进背包，256–1048576。
+# 调小后，包里已有的超限书在关窗时退回玩家。背包和潜影盒始终不能放。
 max-book-bytes: 8192
-# Milliseconds window for double-tap F detection.
+# 双击 F 的最长间隔，毫秒，100–2000。
 double-tap-ms: 350
-# Refuse opening and moving into expedition GUIs while in a WasteCity raid/tutorial.
+# 废城出征、教程里禁用背包。
 raid-guard: true
-# Backpack shown on the back while it sits in the accessories back slot, as an HMCCosmetics back cosmetic
-# (temporary: not saved, not listed in the wardrobe). A player's own back cosmetic and WasteCity raid backpacks win.
-# Position and size come from the backpack models' display.head in the CraftEngine siciliaitems pack.
+# 背栏里的背包显示在背上（玩家自己选的背部装饰和废城出征背包优先）。
 back-display:
   enabled: true
-# Draw the backpack window with the CraftEngine background images under the title (siciliaitems:backpack_gui_*,
-# tools/backpack_gui.py), tinted with the bag's dye colours. Off, or without CraftEngine: a plain "[背包] name" title.
+# 用贴图画背包窗口；关闭或没装 CraftEngine 时只显示文字标题。
 textured-window: true
+
+modules:
+  magnet:
+    radius: 3              # 基础范围，格，1–10；玩家可在此之上加 0–5 格
+    pull-speed: 0.45       # 牵引速度，0.05–2
+    items-per-pulse: 16    # 每半秒最多牵引几件，1–64
+    thrown-delay-ticks: 80 # 玩家丢出的物品过多久才牵引，0–1200 tick
+  feed:
+    food-level: 10         # 饥饿值不高于它时自动进食，0–11；玩家可在此之上加 0–8
+  xp:
+    step: 100              # 左键每次存取的经验点，1–10000
+    capacity: 1000000      # 最多存多少点，1–1000000；调小不影响已存的，仍可取出
+  tank:
+    buckets: 16            # 最多存几桶，1–1024；调小不影响已存的，仍可取出
+  sleep:
+    rest-ticks: 100        # 躺下多久算睡着，20–1200 tick
+    monster-range: 8       # 这个距离内有怪物不能铺睡袋，格，0–32

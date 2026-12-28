@@ -12,8 +12,13 @@ import org.bukkit.event.world.ClockTimeSkipEvent;
 import org.bukkit.event.world.TimeSkipEvent;
 
 final class SleepingBags implements Listener {
-    private record Camp(Location start, int tick) {}
+    private record Camp(Location start, int ready) {}
     private final Map<Player, Camp> campers = new HashMap<>();
+    private final BackpacksPlugin plugin;
+
+    SleepingBags(BackpacksPlugin plugin) {
+        this.plugin = plugin;
+    }
 
     private static boolean night(World world) {
         long time = world.getTime();
@@ -21,9 +26,10 @@ final class SleepingBags implements Listener {
                 && time >= 12542 && time < 23460;
     }
 
-    private static boolean safe(Player p) {
+    private boolean safe(Player p) {
+        int range = plugin.config().sleepMonsterRange();
         return p.isOnGround() && !p.isInsideVehicle() && !p.isInWater() && !p.isFlying() && !p.isDead()
-                && p.getWorld().getNearbyEntitiesByType(Monster.class, p.getLocation(), 8, 5, 8).isEmpty();
+                && p.getWorld().getNearbyEntitiesByType(Monster.class, p.getLocation(), range, Math.min(range, 5), range).isEmpty();
     }
 
     void enter(Player p) {
@@ -31,7 +37,7 @@ final class SleepingBags implements Listener {
             p.sendMessage("夜里找一处远离怪物的安全平地再铺睡袋");
             return;
         }
-        campers.put(p, new Camp(p.getLocation(), Bukkit.getCurrentTick()));
+        campers.put(p, new Camp(p.getLocation(), Bukkit.getCurrentTick() + plugin.config().sleepTicks()));
         p.setPose(Pose.SLEEPING, true);
         p.sendMessage("已铺开睡袋，潜行或移动起身");
     }
@@ -48,7 +54,7 @@ final class SleepingBags implements Listener {
             if (!p.isOnline() || camp.start.getWorld() != p.getWorld() || !night(p.getWorld()) || !safe(p)
                     || RaidGuard.inRaid(p) || camp.start.distanceSquared(p.getLocation()) > 0.25) {
                 leave(p);
-            } else if (Bukkit.getCurrentTick() - camp.tick >= 100) {
+            } else if (Bukkit.getCurrentTick() - camp.ready >= 0) {
                 ready.computeIfAbsent(p.getWorld(), ignored -> new ArrayList<>()).add(p);
             }
         }

@@ -29,11 +29,12 @@ final class UpgradeEffects implements Listener {
     private final Map<UUID, Idle> idle = new HashMap<>();
     private record Idle(ItemStack bag, int food, int retry) {}
     private final Set<UUID> writing = new HashSet<>();
-    private final SleepingBags sleeping = new SleepingBags();
+    private final SleepingBags sleeping;
     private record Loadout(byte[] data, Tier tier, List<ItemStack> list, Map<Upgrade, ItemStack> enabled) {}
 
     UpgradeEffects(BackpacksPlugin plugin) {
         this.plugin = plugin;
+        sleeping = new SleepingBags(plugin);
         Bukkit.getPluginManager().registerEvents(sleeping, plugin);
         Bukkit.getScheduler().runTaskTimer(plugin, this::pulse, 20, 10);
     }
@@ -62,7 +63,7 @@ final class UpgradeEffects implements Listener {
         }
 
         boolean acceptsItem(ItemStack item) {
-            return plugin.gui().refusal(item) == null && accepts(loadout.list, item);
+            return BackpackGui.refusal(item, plugin.config()) == null && accepts(loadout.list, item);
         }
 
         boolean save(List<ItemStack> modules) {
@@ -147,19 +148,20 @@ final class UpgradeEffects implements Listener {
 
     private void magnet(Access a, ItemStack magnet) {
         Player p = a.p;
-        int r = 3 + get(magnet, "radius");
+        var config = plugin.config();
+        int r = config.magnetRadius() + get(magnet, "radius");
         int moved = 0;
         for (var entity : p.getWorld().getNearbyEntitiesByType(Item.class, p.getLocation(), r)) {
             if (!entity.canPlayerPickup() || entity.getPickupDelay() > 0 || !entity.isValid()
                     || entity.getOwner() != null && !entity.getOwner().equals(p.getUniqueId())
-                    || entity.getThrower() != null && entity.getTicksLived() < 80
+                    || entity.getThrower() != null && entity.getTicksLived() < config.magnetThrowTicks()
                     || !p.canSee(entity) || !p.hasLineOfSight(entity)) continue;
             var delta = p.getLocation().add(0, 0.6, 0).toVector().subtract(entity.getLocation().toVector());
             if (delta.lengthSquared() > r * r || delta.lengthSquared() < 0.3) continue;
             var item = entity.getItemStack();
             if (!permits(magnet, item) || !a.acceptsItem(item)) continue;
-            entity.setVelocity(delta.normalize().multiply(0.45));
-            if (++moved >= 16) break;
+            entity.setVelocity(delta.normalize().multiply(config.magnetPull()));
+            if (++moved >= config.magnetItems()) break;
         }
     }
 
@@ -195,10 +197,10 @@ final class UpgradeEffects implements Listener {
     private static final NamespacedKey QUEST_TOKEN = new NamespacedKey("siciliaquest", "token");
     private static final NamespacedKey FORGE_TOOL = new NamespacedKey("siciliaforge", "v2_format");
 
-    private static boolean canFeed(Player p, ItemStack module) {
+    private boolean canFeed(Player p, ItemStack module) {
         return p.getGameMode() != GameMode.CREATIVE && !p.hasActiveItem()
                 && p.getOpenInventory().getType() == InventoryType.CRAFTING
-                && p.getFoodLevel() < 20 && p.getFoodLevel() <= 10 + get(module, "food");
+                && p.getFoodLevel() < 20 && p.getFoodLevel() <= plugin.config().feedLevel() + get(module, "food");
     }
 
     private static ItemStack returnContainer(Access a, ItemStack food) {
@@ -299,7 +301,7 @@ final class UpgradeEffects implements Listener {
                 if (a == null) continue;
                 if (a.module(MAGNET) != null) magnet(a, a.module(MAGNET));
                 var feed = a.module(FEED);
-                boolean hungry = feed != null && p.getFoodLevel() <= 10 + get(feed, "food");
+                boolean hungry = feed != null && p.getFoodLevel() <= plugin.config().feedLevel() + get(feed, "food");
                 if (!hungry) continue;
                 UUID id = p.getUniqueId();
                 var last = idle.get(id);

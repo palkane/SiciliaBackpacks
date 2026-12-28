@@ -14,6 +14,7 @@ import static dev.sicilia.backpacks.Upgrade.*;
 import static org.bukkit.Material.*;
 
 final class UpgradeInventory {
+    static final int MAX_XP = 1_000_000;
     private static final Map<Material, Material> BLOCKS = Map.ofEntries(
             Map.entry(IRON_INGOT, IRON_BLOCK), Map.entry(GOLD_INGOT, GOLD_BLOCK), Map.entry(COPPER_INGOT, COPPER_BLOCK),
             Map.entry(EMERALD, EMERALD_BLOCK), Map.entry(DIAMOND, DIAMOND_BLOCK), Map.entry(COAL, COAL_BLOCK),
@@ -80,10 +81,10 @@ final class UpgradeInventory {
         return changed;
     }
 
-    static void bucket(Player p, ItemStack m, List<ItemStack> contents, int raw) {
+    static void bucket(Player p, ItemStack m, List<ItemStack> contents, int raw, int capacity) {
         int fluid = get(m, "fluid");
         int step = raw == 11 ? 1 : raw == 13 ? -1 : -Integer.signum(fluid);
-        if (raw == 15 ? fluid == 0 : Math.abs(fluid) >= 16 || fluid * step < 0) {
+        if (!tankAllows(fluid, step, raw == 15, capacity)) {
             p.sendMessage("储液罐已空、装满或液体不同");
             return;
         }
@@ -103,11 +104,20 @@ final class UpgradeInventory {
         Collections.copy(contents, next);
     }
 
-    static void experience(Player p, ItemStack m, boolean deposit, boolean all) {
+    /** A lowered capacity only stops deposits; what is already stored can always be taken out. */
+    static boolean tankAllows(int fluid, int step, boolean take, int capacity) {
+        return take ? fluid != 0 : Math.abs(fluid) < capacity && fluid * step >= 0;
+    }
+
+    static int points(boolean deposit, int current, int stored, int wanted, int capacity) {
+        int n = Math.min(wanted, deposit ? current : stored);
+        return Math.max(0, Math.min(n, deposit ? capacity - stored : MAX_XP - current));
+    }
+
+    static void experience(Player p, ItemStack m, boolean deposit, boolean all, int step, int capacity) {
         int current = p.calculateTotalExperiencePoints();
         int stored = get(m, "xp");
-        int n = Math.min(all ? Integer.MAX_VALUE : 100, deposit ? current : stored);
-        n = Math.min(n, 1_000_000 - (deposit ? stored : current));
+        int n = points(deposit, current, stored, all ? Integer.MAX_VALUE : step, capacity);
         if (n <= 0) return;
         int delta = deposit ? n : -n;
         p.setExperienceLevelAndProgress(current - delta);

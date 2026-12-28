@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'dev.sicilia'
-version = '2.5.0'
+version = '2.6.0'
 
 repositories {
     mavenCentral()
@@ -41,6 +41,14 @@ dependencies {
     compileOnly craftEngine
     compileOnly hmcc
     compileOnly lumaMenu
+    testImplementation serverApi
+    testImplementation serverLibraries
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
+}
+
+test {
+    useJUnitPlatform()
 }
 
 java {

@@ -25,6 +25,20 @@ public final class BackpackCommand implements CommandExecutor {
     @Override
     public boolean onCommand(@NotNull CommandSender sender, @NotNull Command cmd,
                              @NotNull String label, @NotNull String[] args) {
+        if (args.length == 1 && (args[0].equalsIgnoreCase("reload") || args[0].equalsIgnoreCase("status"))) {
+            if (!sender.hasPermission("siciliabackpacks.admin")) {
+                sender.sendMessage(Component.text("无权限", NamedTextColor.RED));
+                return true;
+            }
+            try {
+                if (args[0].equalsIgnoreCase("reload")) plugin.reload();
+                sender.sendMessage("SiciliaBackpacks 当前 config.yml：" + plugin.config());
+            } catch (RuntimeException refused) {
+                sender.sendMessage("SiciliaBackpacks 保留原配置，" + refused.getMessage());
+            }
+            return true;
+        }
+
         if (args.length >= 2 && args[0].equalsIgnoreCase("give")) {
             if (!sender.hasPermission("siciliabackpacks.admin")) {
                 sender.sendMessage(Component.text("无权限", NamedTextColor.RED));
@@ -121,7 +135,7 @@ public final class BackpackCommand implements CommandExecutor {
             return true;
         }
 
-        sender.sendMessage(Component.text("用法: /backpack give <1-6> [玩家] | open | dye", NamedTextColor.YELLOW));
+        sender.sendMessage(Component.text("用法: /backpack give <1-6> [玩家] | open | dye | reload | status", NamedTextColor.YELLOW));
         return true;
     }
 

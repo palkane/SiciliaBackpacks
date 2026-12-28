@@ -96,6 +96,7 @@ final class UpgradePanel {
 
     void draw(BackpackGui.Session s) {
         var inv = s.inventory();
+        var config = s.config();
         var m = modules.get(selected);
         var type = of(m);
         inv.clear();
@@ -119,14 +120,14 @@ final class UpgradePanel {
             case SLEEP -> button(inv, 13, Material.RED_BED, type.hint);
             case XP -> {
                 button(inv, 13, Material.EXPERIENCE_BOTTLE, "已存 " + get(m, "xp") + " 点");
-                button(inv, 11, Material.LIME_DYE, "存入 100 点", "右键存入全部");
-                button(inv, 15, Material.ORANGE_DYE, "取出 100 点", "右键取出全部");
+                button(inv, 11, Material.LIME_DYE, "存入 " + config.xpStep() + " 点", "右键存入全部");
+                button(inv, 15, Material.ORANGE_DYE, "取出 " + config.xpStep() + " 点", "右键取出全部");
             }
             case TANK -> {
                 button(inv, 11, Material.WATER_BUCKET, "存入一桶水");
                 button(inv, 13, Material.LAVA_BUCKET, "存入一桶岩浆");
                 int n = get(m, "fluid");
-                button(inv, 15, Material.BUCKET, "取出一桶", (n < 0 ? "岩浆 " : "水 ") + Math.abs(n) + " / 16 桶");
+                button(inv, 15, Material.BUCKET, "取出一桶", (n < 0 ? "岩浆 " : "水 ") + Math.abs(n) + " / " + config.tankBuckets() + " 桶");
             }
             case MUSIC -> {
                 var discs = UpgradeInventory.discs(s.window().contents);
@@ -139,8 +140,8 @@ final class UpgradePanel {
             default -> {
                 button(inv, 13, type.enabled(m) ? Material.LIME_DYE : Material.GRAY_DYE, toggleLabel(type, m), type.hint);
                 if (type == COMPACT) button(inv, 15, Material.IRON_BLOCK, "立即压缩");
-                if (type == MAGNET) button(inv, 15, Material.COMPASS, "范围：" + (3 + get(m, "radius")) + " 格 · 点击调整");
-                if (type == FEED) button(inv, 15, Material.BREAD, "饥饿值不高于 " + (10 + get(m, "food")) + " 时进食 · 点击调整");
+                if (type == MAGNET) button(inv, 15, Material.COMPASS, "范围：" + (config.magnetRadius() + get(m, "radius")) + " 格 · 点击调整");
+                if (type == FEED) button(inv, 15, Material.BREAD, "饥饿值不高于 " + (config.feedLevel() + get(m, "food")) + " 时进食 · 点击调整");
                 if (type == RESTOCK) button(inv, 15, Material.CHEST, "每种样本补到一组");
             }
         }
@@ -160,7 +161,7 @@ final class UpgradePanel {
         if (samples(type)) {
             if (raw >= s.inventory().getSize()) {
                 var item = e.getCurrentItem();
-                if (empty(item) || plugin.gui().refusal(item) != null || matches(m, item)) return;
+                if (empty(item) || BackpackGui.refusal(item, s.config()) != null || matches(m, item)) return;
                 if (type == VOID && !plain(item)) {
                     p.sendMessage("这里只接受普通物品作为样本");
                     return;
@@ -180,10 +181,11 @@ final class UpgradePanel {
                 if (raw == 13) plugin.effects().sleep(p, s);
             }
             case XP -> {
-                if (raw == 11 || raw == 15) UpgradeInventory.experience(p, m, raw == 11, e.isRightClick());
+                if (raw == 11 || raw == 15) UpgradeInventory.experience(p, m, raw == 11, e.isRightClick(),
+                        s.config().xpStep(), s.config().xpCapacity());
             }
             case TANK -> {
-                if (raw == 11 || raw == 13 || raw == 15) UpgradeInventory.bucket(p, m, contents, raw);
+                if (raw == 11 || raw == 13 || raw == 15) UpgradeInventory.bucket(p, m, contents, raw, s.config().tankBuckets());
             }
             case MUSIC -> {
                 var discs = UpgradeInventory.discs(contents);
