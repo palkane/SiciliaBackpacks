@@ -196,6 +196,7 @@ final class UpgradeEffects implements Listener {
 
     private static final NamespacedKey QUEST_TOKEN = new NamespacedKey("siciliaquest", "token");
     private static final NamespacedKey FORGE_TOOL = new NamespacedKey("siciliaforge", "v2_format");
+    private static final Set<String> WHITELIST_ONLY = Set.of("minecraft:golden_apple", "minecraft:enchanted_golden_apple");
 
     private boolean canFeed(Player p, ItemStack module) {
         return p.getGameMode() != GameMode.CREATIVE && !p.hasActiveItem()
@@ -224,6 +225,7 @@ final class UpgradeEffects implements Listener {
                     || food.hasData(DataComponentTypes.MAX_DAMAGE) || p.hasCooldown(food)) continue;
             var tags = food.getPersistentDataContainer();
             if (tags.has(QUEST_TOKEN) || tags.has(FORGE_TOOL) || !permits(module, food)) continue;
+            if (get(module, "allow") != 1 && WHITELIST_ONLY.contains(identity(food))) continue;
 
             int before = p.getFoodLevel();
             var change = new FoodLevelChangeEvent(p, Math.min(20, before + properties.nutrition()), food.asOne());

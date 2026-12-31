@@ -116,7 +116,7 @@ final class UpgradePanel {
             if (!only) {
                 boolean white = get(m, "allow") == 1;
                 button(inv, 11, Material.HOPPER, white ? "白名单 · 点击切换为黑名单" : "黑名单 · 点击切换为白名单",
-                        white ? "只对样本生效" : "对样本以外的物品生效");
+                        white ? "只对样本生效" : type == FEED ? "吃样本以外的食物，金苹果除外" : "对样本以外的物品生效");
             } else button(inv, 11, Material.HOPPER, "只处理样本", type == VOID ? "只销毁无特殊数据的普通物品" : "未设置样本时不工作");
         }
         switch (type) {
