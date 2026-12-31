@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'dev.sicilia'
-version = '2.6.0'
+version = '2.6.1'
 
 repositories {
     mavenCentral()
@@ -20,7 +20,7 @@ def nbtApi = fileTree('../../shared-plugin-sync/plugins') {
     include '*item-nbt-api-plugin-*.jar'
 }
 def craftEngine = fileTree('../../shared-plugin-sync/plugins') {
-    include '*craft-engine-paper-plugin-*.jar'
+    include '*craft-engine*plugin-*.jar'
 }
 def lumaMenu = fileTree('../../shared-plugin-sync/plugins') {
     include '*LumaMenu-*.jar'

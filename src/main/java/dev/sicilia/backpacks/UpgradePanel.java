@@ -113,8 +113,11 @@ final class UpgradePanel {
                         "空样本", "点击下方物品栏选择，不消耗物品");
                 else button(inv, 18 + i, mat == null ? Material.NAME_TAG : mat, id, "点击清除样本");
             }
-            if (!only) button(inv, 11, Material.HOPPER, get(m, "allow") == 1 ? "只允许样本 · 点击切换" : "排除样本 · 点击切换");
-            else button(inv, 11, Material.HOPPER, "只处理样本", type == VOID ? "只销毁无特殊数据的普通物品" : "未设置样本时不工作");
+            if (!only) {
+                boolean white = get(m, "allow") == 1;
+                button(inv, 11, Material.HOPPER, white ? "白名单 · 点击切换为黑名单" : "黑名单 · 点击切换为白名单",
+                        white ? "只对样本生效" : "对样本以外的物品生效");
+            } else button(inv, 11, Material.HOPPER, "只处理样本", type == VOID ? "只销毁无特殊数据的普通物品" : "未设置样本时不工作");
         }
         switch (type) {
             case SLEEP -> button(inv, 13, Material.RED_BED, type.hint);
