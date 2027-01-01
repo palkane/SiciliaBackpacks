@@ -16,7 +16,7 @@ import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 
-/** Double-tap F (swap hands) within the configured window opens the held backpack or the one in the accessory back slot; inside an expedition run the gesture belongs to the WasteCity raid map. */
+/** Double-tap F (swap hands) within the configured window opens the held backpack or the one in the accessory back slot; inside an expedition run the gesture belongs to the WasteCity raid map, and with the {@link #WHEEL} mark to the shortcut wheel. */
 public final class SwapListener implements Listener {
     private final Plugin plugin;
     private final Map<UUID, Tap> lastSwap = new HashMap<>();
@@ -36,6 +36,8 @@ public final class SwapListener implements Listener {
         this.plugin = plugin;
     }
 
+    /** 玩家身上的标记：双击 F 归快捷轮盘（由 Skript 在每次换手时更新）。 */
+    static final String WHEEL = "sicilia_wheel";
     /** 副手在玩家背包里的格号。 */
     static final int OFF_HAND_SLOT = 40;
 
@@ -43,7 +45,7 @@ public final class SwapListener implements Listener {
     public void onSwap(PlayerSwapHandItemsEvent e) {
         Player p = e.getPlayer();
         Tap first = lastSwap.remove(p.getUniqueId());
-        if (e.isCancelled() || RaidGuard.inRun(p)) return;
+        if (e.isCancelled() || RaidGuard.inRun(p) || p.hasMetadata(WHEEL)) return;
 
         long now = System.currentTimeMillis();
         if (first != null && now - first.time() <= bang().config().doubleTapMs() && first.matches(p, true)) {
